@@ -57,6 +57,31 @@ async function main() {
   read.shift()([a]);
   assert.equal(await missing, false);
   assert.equal(state.adapters[state.sel].id, 'A');
+
+  // Windows reports Manual while Cloudflare's local DNS proxy is in use.
+  state.draft = vm.runInContext('structuredClone(cfgOf(adapters[sel]))', state);
+  const warp = adapter('A', { dnsAuto: false, dns1: '127.0.2.2', dns2: '127.0.2.3' });
+  const connected = reload();
+  read.shift()([warp]);
+  assert.equal(await connected, true);
+  assert.equal(state.draft.dnsAuto, true);
+  assert.equal(state.draft.dns1, '127.0.2.2');
+  assert.equal(warp.cfg.dnsAuto, false); // Keep the actual OS configuration for Share restore.
+  assert.equal(vm.runInContext('changed().join(",")', state), '');
+  state.draft.dnsAuto = false;
+  state.draft.dns1 = '9.9.9.9';
+  assert.equal(vm.runInContext('changed().join(",")', state), 'dnsAuto,dns1');
+  state.draft = vm.runInContext('structuredClone(cfgOf(adapters[sel]))', state);
+  assert.equal(state.draft.dnsAuto, true);
+  const disconnected = reload();
+  read.shift()([a]);
+  assert.equal(await disconnected, true);
+  assert.equal(state.draft.dns1, '8.8.8.8');
+  assert.equal(vm.runInContext('changed().join(",")', state), '');
+  const manual = reload();
+  read.shift()([adapter('A', { dnsAuto: false, dns1: '127.0.2.2', dns2: '9.9.9.9' })]);
+  assert.equal(await manual, true);
+  assert.equal(state.draft.dnsAuto, false);
   console.log('Adapter state: selection race, DNS reconciliation, manual edit and removal passed');
 }
 

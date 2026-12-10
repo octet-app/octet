@@ -1916,6 +1916,10 @@ function problems() {
 }
 const keys = ["ipAuto", "address", "subnet", "gateway", "extra", "gws", "gwMetric", "metric", "first", "dnsAuto", "dns1", "dns2", "register"];
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+// Cloudflare's documented pair identifies its local proxy, not a user DNS choice.
+const cloudflareDns = c => !c.dnsAuto && c.ipAuto &&
+  ((c.dns1 === "127.0.2.2" && c.dns2 === "127.0.2.3") ||
+   (c.dns1 === "127.0.2.3" && c.dns2 === "127.0.2.2"));
 function syncAdapterDraft(previous, current) {
   if (!draft) return;
   for (const k of ["metric", "gwMetric", "gws", "first"]) {
@@ -1945,7 +1949,7 @@ const changed = () => {
 function cfgOf(a) {
   a.cfg.extra ??= (a.extraIps || []).map((address, i) => ({ address, subnet: a.extraSubnets?.[i] || a.cfg.subnet }));
   a.cfg.gws ??= (a.extraGws || []).map(gateway => ({ gateway, metric: "" })); a.cfg.gwMetric ??= ""; a.cfg.metric ??= ""; a.cfg.first ??= "";
-  return a.cfg;
+  return cloudflareDns(a.cfg) ? { ...a.cfg, dnsAuto: true } : a.cfg;
 }
 const okMetric = v => v === "" || (/^\d{1,4}$/.test(v) && +v >= 1);
 
@@ -2010,7 +2014,8 @@ function renderForm(roll = false) {
   const dnsAuto = document.querySelector("input[name=dnsmode][value=auto]");
   dnsAuto.disabled = !draft.ipAuto;
   $("dns-auto-wrap").classList.toggle("disabled", !draft.ipAuto);
-  $("dns-auto-wrap").title = draft.ipAuto ? "" : L("Automatic DNS needs DHCP", "DNS อัตโนมัติต้องใช้กับ DHCP");
+  $("dns-auto-wrap").title = !draft.ipAuto ? L("Automatic DNS needs DHCP", "DNS อัตโนมัติต้องใช้กับ DHCP")
+    : cloudflareDns(cur) ? L("DNS provided by the Cloudflare local proxy", "DNS มาจากพร็อกซีบนเครื่องของ Cloudflare") : "";
   for (const k of ["address", "subnet", "gateway"]) fields[k].set(ipEdit ? draft[k] : cur[k], ipEdit, roll);
   for (const k of ["dns1", "dns2"]) fields[k].set(dnsEdit ? draft[k] : cur[k], dnsEdit, roll);
   prefix.disabled = !ipEdit;
@@ -2253,7 +2258,7 @@ async function select(i) {
 document.querySelectorAll("input[name=ipmode]").forEach(r => r.onchange = () => {
   draft.ipAuto = r.value === "auto";
   if (!draft.ipAuto) draft.dnsAuto = false;   // static IP needs static DNS
-  else draft.dnsAuto = adapters[sel].cfg.dnsAuto;   // and back to DHCP restores what Windows has
+  else draft.dnsAuto = cfgOf(adapters[sel]).dnsAuto;   // and back to DHCP restores the current DNS mode
   renderForm();
   if (!draft.ipAuto) fields.address.inputs[0].focus();
 });
@@ -2756,7 +2761,8 @@ $("share-go").onclick = async () => {
       note(L("Starting sharing…", "กำลังเริ่มแชร์…"));
       keep("octet-share-ip", scope);
       // first: a half-done share can still be stopped
-      keep("octet-share", JSON.stringify({ id: a.id, index: a.index, name: a.name, pub: src.index, from: src.name, cfg: cfgOf(a), scope, at: Date.now() }));
+      cfgOf(a);   // Populate the Advanced fields, then save the OS settings as reported for restore.
+      keep("octet-share", JSON.stringify({ id: a.id, index: a.index, name: a.name, pub: src.index, from: src.name, cfg: a.cfg, scope, at: Date.now() }));
       try { await change({ op: "share", public: src.index, private: a.index, on: true, scope }); }
       catch (e) { forget("octet-share"); throw e; }
     }
