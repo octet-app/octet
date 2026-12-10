@@ -306,7 +306,7 @@ button, input, select { font: inherit; color: inherit; }
 .sh-item:hover .sh-tools, .sh-item:focus-within .sh-tools { opacity: 1; pointer-events: auto; }
 .sh-item:hover .mk, .sh-item:focus-within .mk { opacity: 0; } .sh-dev .mk { transition: opacity 150ms; }
 @keyframes sh-pop { from { opacity: 0; transform: translateY(6px); } }
-#share-go { min-width: 104px; justify-content: center; }
+#share-go { flex-shrink: 0; min-width: 104px; justify-content: center; }
 @media (prefers-reduced-motion: reduce) { .sh-link.on .sh-wire .flow, .sh-dev { animation: none; } .sh-wire .fill, .sh-list, .sh-selbtn .ph-caret-down, .sh-tools, .sh-dev .mk { transition: none; } }
 .mac [data-win] { display: none !important; }
 .page.leaving { pointer-events: none; }
@@ -387,8 +387,14 @@ button, input, select { font: inherit; color: inherit; }
 .sgrid { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scroll-snap-type: y proximity; overscroll-behavior: contain; scrollbar-width: none; display: flex; flex-direction: column; }
 .sgrid::-webkit-scrollbar { display: none; }
 .sgrid.one { overflow-y: hidden; }
-.sblock { flex: 0 0 100%; scroll-snap-align: start; display: grid; grid-template-columns: repeat(16, 1fr); grid-auto-rows: 1fr; gap: 3px; }
+.sblock { flex: 0 0 100%; scroll-snap-align: start; display: grid; grid-template-rows: repeat(16, minmax(0, 1fr)); gap: 3px; }
 .sblock[hidden] { display: none; }
+.scan-row { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 3px; }
+.scan-row:hover { --scan-label-opacity: 88%; }
+.scan-row:has(:focus-visible) { --scan-label-opacity: 88%; }
+@supports not selector(:has(:focus-visible)) {
+  .scan-row:focus-within { --scan-label-opacity: 88%; }
+}
 .sdiv { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; height: 26px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .sdiv::before, .sdiv::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .sdiv[hidden] { display: none; }
@@ -400,13 +406,20 @@ button, input, select { font: inherit; color: inherit; }
 .sseg:hover { background: color-mix(in oklch, var(--ink) 35%, transparent); }
 .sseg.on { background: var(--accent); }
 .scell { border: 0; padding: 0; border-radius: 3px; background: color-mix(in oklch, var(--border) 55%, transparent); cursor: default;
-  transition: background 260ms, box-shadow 140ms, opacity 150ms; }
+  --scan-ink: light-dark(var(--muted), oklch(0.79 0.008 250));
+  color: color-mix(in oklch, var(--scan-ink) var(--scan-label-opacity, 0%), transparent);
+  font: inherit; font-size: 10px; font-variant-numeric: tabular-nums; line-height: 1;
+  transition: color 140ms var(--ease-out), background 180ms var(--ease-out), box-shadow 140ms, opacity 150ms; }
+.scell:not(.edge):is(:hover, :focus-visible) { color: var(--scan-active-ink, var(--ink)); }
+@media (prefers-reduced-motion: reduce) { .scell { transition: none; } }
+.scell:is(.used, .gw, .me) { --scan-active-ink: light-dark(var(--scan-ink), oklch(0.96 0.025 var(--scan-hue))); }
 .scell.free { background: color-mix(in oklch, var(--faint) 22%, transparent); cursor: pointer; }
-.scell.used { background: color-mix(in oklch, var(--accent) 70%, transparent); }
+.scell.used { --scan-hue: 255; --scan-ink: light-dark(var(--accent-ink), oklch(0.15 0.035 255)); --scan-fill: color-mix(in oklch, var(--accent) 70%, transparent); background: var(--scan-fill); }
 /* The gateway gets its own hue: it is the one cell people look for. */
-.scell.gw { background: var(--gw); }
+.scell.gw { --scan-hue: 75; --scan-ink: oklch(0.23 0.05 75); --scan-fill: var(--gw); background: var(--scan-fill); }
 .sgrid, .sfoot { --gw: oklch(0.78 0.13 75); }
-.scell.me { background: var(--ok); }
+.scell.me { --scan-hue: 150; --scan-ink: oklch(0.19 0.04 150); --scan-fill: var(--ok); background: var(--scan-fill); }
+.scell:is(.used, .gw, .me):is(:hover, :focus-visible) { background: light-dark(var(--scan-fill), color-mix(in oklch, var(--scan-fill) 50%, var(--surface))); }
 .scell.edge { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--border) 60%, transparent); color: var(--faint); font: inherit; font-size: 10px; line-height: 1; }
 .scell:not(.edge):hover, .scell.pick { box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--ink) 70%, transparent); }
 .sgrid.off .scell { opacity: 0.4; }
@@ -422,7 +435,17 @@ button, input, select { font: inherit; color: inherit; }
 /* Past a subnet smaller than /24: not part of this network, not scanned, not counted */
 .scell.out { opacity: 0.18; pointer-events: none; }
 /* In use earlier, quiet on this scan */
-.scell.used.seen { background: color-mix(in oklch, var(--accent) 32%, transparent); }
+.scell.used.seen { --scan-fill: color-mix(in oklch, var(--accent) 32%, transparent); background: var(--scan-fill); }
+.scell.used.seen { --scan-ink: light-dark(oklch(0.32 0.07 255), oklch(0.85 0.06 255)); }
+@supports not (color: light-dark(black, white)) {
+  .scell:not(.edge) { color: rgba(80, 88, 96, var(--scan-label-opacity, 0%)); }
+  .scell:not(.edge):is(.used, .me, .gw) { color: rgba(15, 22, 30, var(--scan-label-opacity, 0%)); }
+  :root[data-theme="dark"] .scell:not(.edge):not(.used, .me, .gw) { color: rgba(220, 225, 230, var(--scan-label-opacity, 0%)); }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .scell:not(.edge):not(.used, .me, .gw) { color: rgba(220, 225, 230, var(--scan-label-opacity, 0%)); }
+  }
+  .scell:not(.edge):is(:hover, :focus-visible) { --scan-label-opacity: 100%; }
+}
 .sfoot > span[data-k] { padding: 2px 6px; border-radius: var(--r-input); cursor: pointer; transition: background 140ms, color 140ms; }
 .sfoot:not(.busy) > span[data-k]:not(.on):hover { color: var(--ink); background: color-mix(in oklch, var(--ink) 6%, transparent); }
 .sfoot.busy > span[data-k] { cursor: default; color: var(--muted); }   /* nothing to point at until the sweep is done */
@@ -499,6 +522,8 @@ button, input, select { font: inherit; color: inherit; }
 .smap { margin-left: var(--s2); }
 .snote { color: var(--faint); }
 .ifoot-say { flex: 1; min-width: 0; font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#share-foot { min-width: 0; }
+#share-say { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
 .smenu { min-width: 200px; }
 
 .smenu button { white-space: nowrap; }
@@ -1585,13 +1610,17 @@ const net = (cmd, args) => tauri ? invoke(cmd, args) : demoInvoke(cmd, args);
 let firstRead = tauri ? invoke("read_adapters") : null;
 firstRead?.catch(() => {});   // its error is reported by that reload(), not as an unhandled rejection
 async function reload() {
-  const id = adapters[sel]?.id;
   const read = firstRead || invoke("read_adapters");
   firstRead = null;
-  adapters.splice(0, adapters.length, ...await read);
-  const i = adapters.findIndex(a => a.id === id && !hidden.has(a.id));
+  const fresh = await read;
+  // The adapter selected when the read completes owns the current draft.
+  const previous = adapters[sel];
+  adapters.splice(0, adapters.length, ...fresh);
+  const i = adapters.findIndex(a => a.id === previous?.id && !hidden.has(a.id));
   sel = i >= 0 ? i : firstVisible();
+  if (i >= 0) syncAdapterDraft(cfgOf(previous), cfgOf(adapters[i]));
   keep("octet-rows", adapters.filter(a => !hidden.has(a.id)).length);   // next launch draws this many skeleton rows
+  return i >= 0;
 }
 const change = request => net("change", { request });
 let sel = 0, draft = null, applies = 0, lang = pref("octet-lang") || (navigator.language.startsWith("th") ? "th" : "en");
@@ -1887,6 +1916,22 @@ function problems() {
 }
 const keys = ["ipAuto", "address", "subnet", "gateway", "extra", "gws", "gwMetric", "metric", "first", "dnsAuto", "dns1", "dns2", "register"];
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+function syncAdapterDraft(previous, current) {
+  if (!draft) return;
+  for (const k of ["metric", "gwMetric", "gws", "first"]) {
+    if (same(draft[k], previous[k])) draft[k] = structuredClone(current[k]);
+  }
+  if (draft.ipAuto) for (const k of ["address", "subnet", "gateway"]) draft[k] = current[k];
+  // Follow system changes in an untouched DNS group, including a VPN taking over DNS.
+  const editingDns = draft.dnsAuto !== previous.dnsAuto || (!draft.dnsAuto &&
+    (draft.dns1 !== previous.dns1 || draft.dns2 !== previous.dns2));
+  if (!editingDns) {
+    draft.dnsAuto = current.dnsAuto;
+    draft.dns1 = current.dns1;
+    draft.dns2 = current.dns2;
+  }
+  if (draft.register === previous.register) draft.register = current.register;
+}
 const changed = () => {
   if (!draft) return [];
   const a = cfgOf(adapters[sel]);   // a reloaded adapter has no Advanced values yet: without them every reload looks like an edit
@@ -2348,27 +2393,21 @@ function refresh(quiet) {
     iconNow("refresh", "circle-notch");
     say(L("Reading adapters…", "กำลังอ่านอะแดปเตอร์…"));
   }
-  const id = adapters[sel]?.id, was = adapters[sel] && JSON.stringify(cfgOf(adapters[sel]));
   const work = tauri ? reload() : new Promise(res => setTimeout(() => {
     // Demo: the world moved while we weren't looking (cable plugged, lease changed).
     const a = adapters[sel];
     const eth = adapters.find(x => x.name === "Ethernet");
     if (eth.state !== "disabled") eth.state = eth.state === "up" ? "down" : "up";
-    if (a.cfg.ipAuto && a.cfg.address) a.cfg.address = a.cfg.address.replace(/\d+$/, String(100 + Math.floor(Math.random() * 150)));
+    if (a.cfg.ipAuto && a.cfg.address) {
+      a.cfg.address = a.cfg.address.replace(/\d+$/, String(100 + Math.floor(Math.random() * 150)));
+      if (draft?.ipAuto) draft.address = a.cfg.address;
+    }
     res();
   }, 300));   // the app reads in ~16 ms; a short pause keeps the spinner visible
-  work.then(() => {
+  work.then(retained => {
     const a = adapters[sel];
     btn.classList.remove("spin");
-    // The adapter that was open is gone (or nothing was open): start from what is there.
-    if (!a || a.id !== id || !draft) { renderList(); renderAdapter(true); if (!quiet) iconNow("refresh", "arrow-clockwise"); return; }
-    // While a group is automatic the draft mirrors Windows. So do metrics and gateways nobody edited: a VPN changes
-    // them behind our back, and an old copy in the form would look like an edit and go out with the next Apply.
-    // Compared with what Windows had when the read began, so a value typed during the read stays too.
-    const old = JSON.parse(was);
-    for (const k of ["metric", "gwMetric", "gws", "first"]) if (JSON.stringify(draft[k]) === JSON.stringify(old[k])) draft[k] = structuredClone(cfgOf(a)[k]);
-    if (draft.ipAuto) for (const k of ["address", "subnet", "gateway"]) draft[k] = a.cfg[k];
-    if (draft.dnsAuto) for (const k of ["dns1", "dns2"]) draft[k] = a.cfg[k];
+    if (!a || retained === false || !draft) { renderList(); renderAdapter(true); if (!quiet) iconNow("refresh", "arrow-clockwise"); return; }
     renderList(); renderAdapterFacts(); renderForm(true);   // values that changed roll; the rest stay still
     if (quiet) return;
     iconNow("refresh", "check");
@@ -3302,9 +3341,9 @@ const links = {
   issue: "https://github.com/octet-app/octet/issues/new",   // the app adds the version and system (Rust, main.rs)
 };
 // About: what this version brought, and the system in one line for a ticket or an issue.
-const NEWS = { v: "0.4.2",
-  en: ["Feedback has its own tab in Settings: pick A problem or An idea, write, Send. No account needed", "About's Report a problem opens it"],
-  th: ["ส่งความเห็นมีแท็บของตัวเองในการตั้งค่า: เลือกปัญหาหรือไอเดีย เขียน แล้วกดส่ง ไม่ต้องมีบัญชี", "แจ้งปัญหาในหน้าเกี่ยวกับพาไปที่แท็บนี้"] }
+const NEWS = { v: "0.4.3",
+  en: ["Scan shows IP endings across the row you hover or focus", "Long Share messages wrap and leave the button visible", "Refreshing adapters keeps your selection and pending DNS edits"],
+  th: ["หน้า Scan แสดงเลขท้าย IP ในแถวที่ชี้หรือโฟกัส", "ข้อความยาวในหน้า Share ขึ้นบรรทัดใหม่ได้และยังเห็นปุ่มแชร์เต็ม", "รีเฟรชอะแดปเตอร์แล้วคงอะแดปเตอร์ที่เลือกและค่า DNS ที่กำลังแก้"] }
 // The app asks Tauri for its version (above); the demo, here and on the website, shows the version these notes are for.
 if (!tauri) { $("s-version").textContent = NEWS.v; updShow(); }
 function renderAbout() {
@@ -4385,10 +4424,14 @@ const scan = { net: "", cells: [], blocks: [], hosts: {}, run: 0, done: 0, menu:
 const numIp = n => [24, 16, 8, 0].map(b => (n >>> b) & 255).join(".");
 for (let b = 0; b < MAXB; b++) {
   const g = document.createElement("div"); g.className = "sblock"; g.setAttribute("role", "rowgroup");
+  let row;
   for (let h = 0; h < 256; h++) {
+    if (h % 16 === 0) {
+      row = document.createElement("div"); row.className = "scan-row"; row.setAttribute("role", "row"); g.append(row);
+    }
     const i = b * 256 + h, c = document.createElement("button"); c.className = "scell"; c.tabIndex = -1; c.setAttribute("role", "gridcell");
     c.onclick = e => scanPick(i, e.currentTarget);
-    scan.cells.push(c); g.append(c);
+    scan.cells.push(c); row.append(c);
   }
   scan.blocks.push(g);
 }
@@ -4451,7 +4494,8 @@ function scanStart(again = false) {
   // The network and broadcast addresses are the real subnet's, wherever they fall on the grid.
   scan.edge = i => { const v = scan.at4(i); return !live || i >= n * 256 ? "" : v === netA ? "net" : v === bcA ? "bc" : p > 24 && (v < netA || v > bcA) ? "out" : ""; };
   scan.cells.forEach((c, i) => {
-    const e = scan.edge(i); c.className = "scell" + (e === "out" ? " out" : e ? " edge" : ""); c.textContent = e === "net" ? "NET" : e === "bc" ? "BC" : "";
+    const e = scan.edge(i); c.className = "scell" + (e === "out" ? " out" : e ? " edge" : "");
+    c.textContent = e === "net" ? "NET" : e === "bc" ? "BC" : live && !e ? String(scan.at4(i) & 255) : "";
     delete c.dataset.ip; delete c.dataset.tip; c.removeAttribute("aria-label");
     if (e && e !== "out") c.dataset.tip = `${numIp(scan.at4(i))} · ` + (e === "bc" ? L("Broadcast: reaches every device here, not one", "Broadcast: ส่งถึงทุกเครื่องในวง ใช้เป็น IP ไม่ได้") : L("Network: names the subnet itself", "Network: ชื่อของวงนี้ ใช้เป็น IP ไม่ได้"));
   });
