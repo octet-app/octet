@@ -402,7 +402,6 @@ fn main() {
     } else if args.iter().any(|a| a == "--updated" || a == "--restarted") {
         std::thread::sleep(std::time::Duration::from_millis(700));   // started by 0.2.0 or older, which pass no pid
     }
-    update::tidy();   // after the old copy has closed: while it runs, Octet.exe.old is locked
     if !restarted && always_admin() && !args.iter().any(|a| a == "--admin") && !net::elevated() && let Ok(exe) = std::env::current_exe() {
         // No window or single-instance lock exists yet, so the elevated copy needn't wait.
         if change::run_as_admin(&exe, "--admin", false).is_ok() {
@@ -422,6 +421,7 @@ fn main() {
             }
         })
         .setup(|app| {
+            update::tidy();   // only the primary instance may clean up a previous update
             let _ = APP.set(app.handle().clone());
             // Taskbar and Alt+Tab take the window's own icon; give it the large one explicitly.
             if let (Some(w), Ok(icon)) = (app.get_webview_window("main"), tauri::image::Image::from_bytes(include_bytes!("../icons/128x128@2x.png"))) {

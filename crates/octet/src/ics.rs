@@ -91,14 +91,16 @@ fn validate(public: u32, private: u32, connections: &[Connection]) -> Result<[us
 /// private side turns the public side back off; turning off disables both. Windows sets the private
 /// adapter's address itself (usually 192.168.137.1); the UI puts the old one back after Stop.
 pub fn set(public: u32, private: u32, on: bool, scope: Option<&str>) -> Result<(), String> {
-    let _com = Com::new()?;
-    let entries = entries()?;
+    let unchanged = |e: String| format!("Sharing unchanged: {e}");
+    let _com = Com::new().map_err(unchanged)?;
+    let entries = entries().map_err(unchanged)?;
     let states: Vec<_> = entries.iter().map(|e| e.state.clone()).collect();
-    let [p, q] = validate(public, private, &states)?;
+    let [p, q] = validate(public, private, &states).map_err(unchanged)?;
     let (p, q) = (&entries[p], &entries[q]);
     let fail = |e: &Entry, err: windows::core::Error| format!("Could not change sharing on {}: {err}", e.state.name);
     if !on {
-        let (rp, rq) = both(&p.config, Op::Off, &q.config, Op::Off);
+        let off = |e: &Entry| if e.state.role.is_some() { Op::Off } else { Op::Keep };
+        let (rp, rq) = both(&p.config, off(p), &q.config, off(q));
         rq.map_err(|e| fail(q, e))?;
         return rp.map_err(|e| fail(p, e));
     }
@@ -149,10 +151,13 @@ fn set_scope(ip: &str) -> Result<(), String> {
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_SZ, RegSetKeyValueW};
     let key = windows::core::HSTRING::from(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters");
     let data: Vec<u16> = ip.encode_utf16().chain([0]).collect();
-    for name in ["ScopeAddress", "ScopeAddressBackup"] {
+    for (i, name) in ["ScopeAddress", "ScopeAddressBackup"].into_iter().enumerate() {
         let name = windows::core::HSTRING::from(name);
         let code = unsafe { RegSetKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32) };
-        if code != 0 { return Err(format!("Could not set the sharing address (error {code})")); }
+        if code != 0 {
+            let prefix = if i == 0 { "Sharing unchanged: " } else { "" };
+            return Err(format!("{prefix}Could not set the sharing address (error {code})"));
+        }
     }
     Ok(())
 }

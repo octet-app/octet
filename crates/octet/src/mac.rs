@@ -748,30 +748,52 @@ pub struct ShareState {
 
 pub fn share_state() -> ShareState {
     let n = nat_prefs().and_then(|p| p.value(&CFString::from_static_str("NAT"))).map(|v| json(&v)).unwrap_or_default();
+    let mut state = share_config(&n);
+    state.address = links().into_iter().filter(|(d, _)| share_bridge(d)).find_map(|(_, l)| l.ipv4.first().copied()).map(|a| a.to_string()).unwrap_or_default();
+    state
+}
+
+fn share_config(n: &Value) -> ShareState {
     let services = prefs(&["NetworkServices"]);
     let public_dev = n["PrimaryService"].as_str()
         .and_then(|id| services.get("NetworkServices")?[id]["Interface"]["DeviceName"].as_str().map(String::from))
         .or_else(|| n["PrimaryInterface"]["Device"].as_str().map(String::from))
         .unwrap_or_default();
-    let address = links().into_iter().filter(|(d, _)| share_bridge(d)).find_map(|(_, l)| l.ipv4.first().copied());
     ShareState {
         on: n["Enabled"].as_i64() == Some(1) || n["Enabled"].as_bool() == Some(true),
         public: index_of(&public_dev),
-        private: n["SharingDevices"].as_array().into_iter().flatten().filter_map(Value::as_str).map(index_of).filter(|&i| i != 0).collect(),
-        address: address.map(|a| a.to_string()).unwrap_or_default(),
+        private: n["SharingDevices"].as_array().into_iter().flatten().map(|v| v.as_str().map(index_of).unwrap_or(0)).collect(),
+        address: String::new(),
     }
+}
+
+/// Compare after taking the NAT preferences lock: the password prompt may have outlived the session.
+fn share_write_needed(current: &ShareState, public: u32, private: &[u32], on: bool) -> Result<bool, String> {
+    if !current.on { return Ok(on); }
+    let mut live = current.private.clone();
+    live.sort_unstable();
+    let mut expected = private.to_vec();
+    expected.sort_unstable();
+    if on || public == 0 || expected.is_empty() || expected.contains(&0) || current.public != public || live != expected {
+        return Err("Internet Sharing is already active or has changed. Check System Settings > Sharing.".into());
+    }
+    Ok(true)
 }
 
 /// Turns Internet Sharing on, from `public`'s service to `private`'s port with this Mac at `scope` (a.b.c.1;
 /// the devices get a.b.c.2 and up), or off. As System Settings does it: the settings are written and applied,
 /// and configd starts or stops sharing. The rest of what is there (System Settings' own keys) is kept.
 /// Runs in the elevated copy.
-pub fn share_set(public: u32, private: u32, on: bool, scope: Option<Ipv4Addr>) -> Result<(), String> {
+pub fn share_set(public: u32, private: &[u32], on: bool, scope: Option<Ipv4Addr>) -> Result<(), String> {
     use objc2_core_foundation::CFMutableDictionary;
+    let first = *private.first().ok_or("Internet Sharing has no destination adapter")?;
+    if public == 0 || private.contains(&public) || private.contains(&0) || (on && private.len() != 1) {
+        return Err("Internet Sharing needs different source and destination adapters".into());
+    }
     let list = read()?;
     let primary = |i: u32| list.iter().find(|(r, _)| r.index == i);
     let (pubr, _) = primary(public).ok_or_else(|| format!("Sharing adapter {public} is gone"))?;
-    let (privr, wifi) = primary(private).ok_or_else(|| format!("Sharing adapter {private} is gone"))?;
+    let (privr, wifi) = primary(first).ok_or_else(|| format!("Sharing adapter {first} is gone"))?;
     if on && *wifi {
         return Err("Sharing out over Wi-Fi makes a hotspot; turn that on in System Settings > General > Sharing".into());
     }
@@ -780,8 +802,14 @@ pub fn share_set(public: u32, private: u32, on: bool, scope: Option<Ipv4Addr>) -
         return Err("Could not change Internet Sharing (needs administrator rights)".into());
     }
     let key = CFString::from_static_str("NAT");
+    let existing = p.value(&key);
+    let state = existing.as_ref().map(|v| share_config(&json(v))).unwrap_or_default();
+    match share_write_needed(&state, public, private, on) {
+        Ok(true) => {}
+        done => { p.unlock(); return done.map(|_| ()); }
+    }
     let d = CFMutableDictionary::<CFString, CFType>::with_capacity(0);
-    if let Some(old) = p.value(&key).and_then(|v| v.downcast::<CFDictionary>().ok()) {
+    if let Some(old) = existing.and_then(|v| v.downcast::<CFDictionary>().ok()) {
         // SAFETY: a property-list dictionary; its keys are strings.
         let old: &CFDictionary<CFString, CFType> = unsafe { &*(&*old as *const CFDictionary).cast() };
         let (ks, vs) = old.to_vecs();
@@ -883,6 +911,20 @@ pub fn sudo(exe: &std::path::Path, request_hex: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sharing_changes_only_the_session_selected_before_elevation() {
+        let off = ShareState::default();
+        assert_eq!(share_write_needed(&off, 1, &[2], true), Ok(true));
+        assert_eq!(share_write_needed(&off, 1, &[2], false), Ok(false));
+        let active = ShareState { on: true, public: 1, private: vec![2, 3], address: String::new() };
+        assert!(share_write_needed(&active, 1, &[2], true).is_err());
+        assert!(share_write_needed(&active, 1, &[2], false).is_err());
+        assert!(share_write_needed(&active, 4, &[2, 3], false).is_err());
+        assert_eq!(share_write_needed(&active, 1, &[3, 2], false), Ok(true));
+        let unknown = ShareState { private: vec![2, 0], ..active };
+        assert!(share_write_needed(&unknown, 1, &[2], false).is_err());
+    }
 
     #[test]
     fn reads_services_in_settings_order() {
