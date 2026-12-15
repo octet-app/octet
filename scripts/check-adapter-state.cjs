@@ -12,7 +12,7 @@ function section(start, end) {
   return ui.slice(from, to);
 }
 
-const source = section('async function reload()', 'const change =')
+const source = section('let adapterReadTail = null;', 'const change =')
   + section('const keys = ', 'const okMetric = ');
 
 function harness() {
@@ -21,7 +21,7 @@ function harness() {
     structuredClone, hidden: new Set(), adapters: [], sel: 0, draft: null, firstRead: null,
     invoke: command => {
       assert.equal(command, 'read_adapters');
-      return new Promise(resolve => reads.push(resolve));
+      return new Promise((resolve, reject) => reads.push(Object.assign(resolve, { reject })));
     },
     keep() {},
   });
@@ -31,10 +31,126 @@ function harness() {
 
 const adapter = (id, cfg = {}) => ({ id, cfg: { ipAuto: true, dnsAuto: true, dns1: '8.8.8.8', dns2: '', register: true, ...cfg } });
 
+async function checkShareRecovery() {
+  const store = new Map(), writes = [], button = {};
+  const src = { id: 'src', index: 1, name: 'Uplink', cfg: {} };
+  const dst = { id: 'dst', index: 2, name: 'LAN', cfg: { address: '10.0.0.2', metric: '12' } };
+  let problem = '', storageAvailable = true;
+  const noop = () => {};
+  const ctx = vm.createContext({
+    adapters: [src, dst], sel: 1, busyNow: false, tauri: true, mac: false, OS: 'Windows',
+    shFrom: src.id, shScope: '192.168.1.1', shNote: '', shMndp: [], shDevs: [],
+    $: () => button, L: en => en, net24: ip => ip.split('.').slice(0, 3).join('.'),
+    ownsIp: () => true, pref: k => store.get(k) || null, forget: k => store.delete(k),
+    keep: (k, v) => { if (storageAvailable) store.set(k, v); },
+    change: async req => { writes.push(req); if (problem) throw problem; }, cfgOf: a => a.cfg,
+    renderShare: noop, renderAdapter: noop, renderList: noop, shSay: noop, lock: noop,
+    say: noop, setTimeout: noop, readMacShare: noop, reload: async () => {},
+  });
+  vm.runInContext(section('const sharing =', '// The Share state') + section('function shareMode(a)', '// macOS gives')
+    + section('$("share-go").onclick =', '// A dial-up link'), ctx);
+  const record = () => JSON.parse(store.get('octet-share') || 'null');
+  storageAvailable = false;
+  await button.onclick();
+  assert.equal(writes.length, 0, 'no network change before saving the snapshot');
+  storageAvailable = true;
+  for (problem of ['Cancelled: administrator permission was not given', 'Sharing unchanged: role conflict']) {
+    await button.onclick();
+    assert.equal(record(), null);
+  }
+  problem = 'Could not change sharing on LAN';
+  await button.onclick();
+  assert.equal(record().recovery, true);
+  assert.equal(record().cfg.address, dst.cfg.address);
+  assert.equal(vm.runInContext('shareMode(adapters[sel]).mode', ctx), 'recover');
+  ctx.adapters[0] = { ...src, id: 'replacement' };
+  const before = writes.length;
+  await button.onclick();
+  assert.equal(writes.length, before, 'refuse a replacement that reused the index');
+  ctx.adapters[0] = { ...src, index: 5 };
+  await button.onclick();
+  assert.equal(record().recovery, true, 'failed restore can be retried');
+  problem = '';
+  await button.onclick();
+  assert.equal(writes.at(-1).public, 5);
+  assert.equal(writes.at(-1).restore.index, dst.index);
+  assert.deepEqual(Array.from(writes.at(-1).identities), [src.id, dst.id]);
+  assert.equal(record(), null);
+}
+
+async function checkLeaseCycle() {
+  const calls = [], states = [], writes = [];
+  let timer;
+  const state = vm.createContext({
+    adapters: [{ id: 'A', index: 1, name: 'A' }], sel: 0, tauri: true, mac: false, draft: {},
+    change: ({ op }) => { calls.push(op); return new Promise(resolve => writes.push(resolve)); },
+    reload: async () => { state.adapters = []; state.sel = -1; return false; },
+    renderList() {}, renderAdapter() { state.draft = null; },
+    setTimeout: callback => { timer = callback; }, clearTimeout() {}, lock: busy => states.push(busy),
+    L: en => en, say: msg => calls.push(msg),
+  });
+  vm.runInContext(section('async function leaseAction(act)', '// ---------- row buttons'), state);
+  const work = vm.runInContext('leaseAction("cycle")', state);
+  timer();
+  assert.deepEqual(states, [true]);
+  assert.deepEqual(calls, ['Renewing lease…', 'release', 'Still waiting for DHCP…']);
+  writes.shift()();
+  await new Promise(setImmediate);
+  assert.equal(calls.at(-1), 'renew');
+  assert.deepEqual(states, [true]);
+  writes.shift()();
+  await work;
+  assert.deepEqual(states, [true, false]);
+  assert.equal(state.draft, null);
+  assert.equal(calls.at(-1), 'renew'); // no success message on the replacement view
+}
+
 async function main() {
+  await checkShareRecovery();
+  const queued = harness();
+  queued.state.adapters.push(adapter('A'));
+  const refresh = queued.reload(), readback = queued.reload();
+  assert.equal(queued.read.length, 1, 'post-write readback overlapped an earlier refresh');
+  queued.read.shift()([adapter('A', { metric: '10' })]);
+  await refresh;
+  assert.equal(queued.read.length, 1, 'readback must request its own snapshot');
+  queued.read.shift()([adapter('A', { metric: '20' })]);
+  await readback;
+  assert.equal(queued.state.adapters[0].cfg.metric, '20');
+  const failed = queued.reload(), retry = queued.reload();
+  queued.read.shift().reject(new Error('read failed'));
+  await assert.rejects(failed, /read failed/);
+  queued.read.shift()([adapter('A')]);
+  await retry;
+  const share = vm.createContext({ mac: true, macShare: { on: true, public: 1, private: [2] }, sharing: () => null });
+  vm.runInContext(section('function shareMode(a)', '// macOS gives this Mac'), share);
+  const mode = () => share.shareMode({ id: 'A', index: 2 }).mode;
+  assert.equal(mode(), 'external');
+  share.sharing = () => ({ id: 'A', index: 2, pub: 1 });
+  assert.equal(mode(), 'on');
+  share.macShare.private.push(3);
+  assert.equal(mode(), 'external');
+  share.macShare = { on: true, public: 4, private: [2] };
+  assert.equal(mode(), 'external');
+  share.macShare.on = false;
+  assert.equal(mode(), 'gone');
+  await checkLeaseCycle();
   const { state, read, reload } = harness();
   const a = adapter('A'), b = adapter('B', { metric: '10' });
   state.adapters.push(a, b);
+  // The delayed post-Apply read starts on A. While it is pending the user selects and edits B.
+  Object.assign(state, { tauri: true, here: () => false, renderList() {},
+    renderAdapter: () => { state.draft = vm.runInContext('structuredClone(cfgOf(adapters[sel]))', state); } });
+  const postApplyRead = section('// The form is open again by now:', '// A reload makes new adapter objects');
+  const postApply = vm.runInContext('(async () => {\n' + postApplyRead + '})()', state);
+  state.sel = 1;
+  state.renderAdapter();
+  state.draft.register = false;
+  read.shift()([a, b]);
+  await postApply;
+  assert.equal(state.draft.register, false, 'post-Apply read discarded edits on B');
+  state.sel = 0;
+  state.renderAdapter();
   const pending = reload();
   state.sel = 1;
   state.draft = vm.runInContext('structuredClone(cfgOf(adapters[sel]))', state);
@@ -82,7 +198,7 @@ async function main() {
   read.shift()([adapter('A', { dnsAuto: false, dns1: '127.0.2.2', dns2: '9.9.9.9' })]);
   assert.equal(await manual, true);
   assert.equal(state.draft.dnsAuto, false);
-  console.log('Adapter state: selection race, DNS reconciliation, manual edit and removal passed');
+  console.log('Adapter state: read ordering and recovery, selection, post-Apply edits, DNS, Share and DHCP passed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

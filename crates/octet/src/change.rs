@@ -49,7 +49,10 @@ pub enum Request {
     /// Internet Sharing from `public` (has the internet) to `private`: Windows' ICS, or macOS's Internet Sharing.
     /// `restore` (turning off only): the private adapter's saved settings, put back in the same elevated run,
     /// so Stop asks for admin once.
-    Share { public: u32, private: u32, on: bool, #[serde(default)] scope: Option<Ipv4Addr>, #[serde(default)] restore: Option<Box<Request>> },
+    Share { public: u32, private: u32, on: bool, #[serde(default)] scope: Option<Ipv4Addr>, #[serde(default)] restore: Option<Box<Request>>,
+        #[cfg(windows)] #[serde(default)] identities: Option<[String; 2]> },
+    #[cfg(target_os = "macos")]
+    StopSharedSession { public: u32, private: Vec<u32> },
 }
 
 fn ipv4(v: &str, what: &str) -> Result<Ipv4Addr, String> {
@@ -128,7 +131,16 @@ pub fn commands(r: &Request) -> Result<Vec<Vec<String>>, String> {
         | Request::Vlan { index, name, .. } => (*index, name),
         Request::FlushDns if cfg!(target_os = "macos") => return Ok(vec![cmd(&["dscacheutil", "-flushcache"]), cmd(&["killall", "-HUP", "mDNSResponder"])]),
         Request::FlushDns => return Ok(vec![]),
-        Request::Share { public, private, on, scope, restore } => {
+        #[cfg(target_os = "macos")]
+        Request::StopSharedSession { public, private } => {
+            if *public == 0 || private.is_empty() || private.contains(&0) || private.contains(public) {
+                return Err("Internet Sharing has an unknown adapter".into());
+            }
+            let mut c = vec!["octet:stop-share".to_string(), public.to_string()];
+            c.extend(private.iter().map(u32::to_string));
+            return Ok(vec![c]);
+        }
+        Request::Share { public, private, on, scope, restore, .. } => {
             let mut c = vec![SHARE.to_string(), public.to_string(), private.to_string(), (if *on { "on" } else { "off" }).into()];
             if let Some(ip) = scope.filter(|_| *on) {
                 let o = ip.octets();
@@ -138,6 +150,10 @@ pub fn commands(r: &Request) -> Result<Vec<Vec<String>>, String> {
                 c.push(ip.to_string());
             }
             let mut all = vec![c];
+            #[cfg(windows)]
+            if let Request::Share { identities: Some(ids), .. } = r {
+                all.insert(0, vec!["octet:share-targets".into(), public.to_string(), ids[0].clone(), private.to_string(), ids[1].clone()]);
+            }
             match restore.as_deref() {
                 None => {}
                 Some(r @ Request::Apply { index, .. }) if !*on && index == private => all.extend(commands(r)?),
@@ -183,7 +199,7 @@ fn in_net(ip: Ipv4Addr, net: Ipv4Addr, prefix: u8) -> bool {
 fn platform(r: &Request, index: u32, name: &str) -> Result<Vec<Vec<String>>, String> {
     let ns = |args: &[&str]| [&["networksetup"], args].concat().iter().map(|s| s.to_string()).collect::<Vec<_>>();
     Ok(match r {
-        Request::FlushDns | Request::Share { .. } => unreachable!(),
+        Request::FlushDns | Request::Share { .. } | Request::StopSharedSession { .. } => unreachable!(),
         Request::Release { .. } => vec![ns(&["-setv4off", name])],
         // In-process: DHCP back on after a Release, else SCNetworkInterfaceForceConfigurationRefresh (System Settings' Renew DHCP Lease).
         Request::Renew { cycle, .. } => {
@@ -557,6 +573,18 @@ pub fn run_elevated(request_hex: &str, out: &str, id: Option<&str>) -> i32 {
 fn run(cmds: Vec<Vec<String>>) -> Result<(), String> {
     for c in cmds {
         #[cfg(windows)]
+        if c[0] == "octet:share-targets" {
+            for pair in c[1..].chunks_exact(2) {
+                let index = pair[0].parse::<u32>().map_err(|_| "Bad interface index")?;
+                let guid = windows::core::GUID::try_from(pair[1].trim_matches(['{', '}']))
+                    .map_err(|_| "Sharing unchanged: invalid adapter identity")?;
+                if crate::ics::interface_index(guid) != Some(index) {
+                    return Err("Sharing unchanged: the selected adapter changed or disconnected".into());
+                }
+            }
+            continue;
+        }
+        #[cfg(windows)]
         if matches!(c[0].as_str(), ADDRESS | XADDR | GW | FIRST | ENABLE | METRIC | IPV6 | VLAN | SHARE) {
             let index = c[1].parse().map_err(|_| "Bad interface index")?;
             match c[0].as_str() {
@@ -576,7 +604,13 @@ fn run(cmds: Vec<Vec<String>>) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if c[0] == SHARE {
             let (public, private) = (c[1].parse().map_err(|_| "Bad interface index")?, c[2].parse().map_err(|_| "Bad interface index")?);
-            crate::mac::share_set(public, private, c[3] == "on", c.get(4).map(|ip| ipv4(ip, "Sharing address")).transpose()?)?;
+            crate::mac::share_set(public, &[private], c[3] == "on", c.get(4).map(|ip| ipv4(ip, "Sharing address")).transpose()?)?;
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if c[0] == "octet:stop-share" {
+            let indices = c[1..].iter().map(|v| v.parse::<u32>()).collect::<Result<Vec<_>, _>>().map_err(|_| "Bad interface index")?;
+            crate::mac::share_set(indices[0], &indices[1..], false, None)?;
             continue;
         }
         if c[0] == DNS {

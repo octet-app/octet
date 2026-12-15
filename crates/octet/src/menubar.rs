@@ -100,7 +100,11 @@ fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let share = crate::mac::share_state();
     if share.on {
         let to = list.iter().find(|a| share.private.contains(&a.index)).map_or("another adapter", |a| a.name.as_str());
-        m.append(&CheckMenuItem::with_id(app, "share-stop", format!("Sharing to {to}"), true, true, None::<&str>)?)?;
+        let recipients = share.private.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let stop = format!("share-stop:{}:{recipients}", share.public);
+        let label = if share.private.len() > 1 { format!("Sharing to {} adapters", share.private.len()) } else { format!("Sharing to {to}") };
+        let known = share.public != 0 && !share.private.is_empty() && !share.private.contains(&0);
+        m.append(&CheckMenuItem::with_id(app, stop, label, known, true, None::<&str>)?)?;
     }
     m.append(&item("speed", "Speed test…", net.is_some(), None)?)?;
     m.append(&sep()?)?;
@@ -112,7 +116,7 @@ fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "new" => {
             m.append(&sep()?)?;
             m.append(&item("upd-say", &format!("Octet {v} is available"), false, None)?)?;
-            m.append(&item("update", "Download update", true, None)?)?;
+            m.append(&item("update-download", "Download update", true, None)?)?;
         }
         "getting" => {
             m.append(&sep()?)?;
@@ -121,7 +125,16 @@ fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "ready" => {
             m.append(&sep()?)?;
             m.append(&item("upd-say", "An update is ready", false, None)?)?;
-            m.append(&item("update", "Restart to update", true, None)?)?;
+            m.append(&item("update-restart", "Restart to update", true, None)?)?;
+        }
+        "restarting" => {
+            m.append(&sep()?)?;
+            m.append(&item("upd-say", "Restarting Octet…", false, None)?)?;
+        }
+        "restart-failed" => {
+            m.append(&sep()?)?;
+            m.append(&item("upd-say", "Could not restart Octet", false, None)?)?;
+            m.append(&item("update-restart", "Retry restart", true, None)?)?;
         }
         _ => {}
     }
@@ -138,20 +151,21 @@ fn act(app: &AppHandle, id: &str) {
             crate::bring(app);
             let _ = app.emit("tray", id);
         }
-        // The page knows where its update is (found, or downloaded) and takes the next step.
-        "update" => {
-            let _ = app.emit("tray", "update");
+        // The page checks that the menu action still matches its current update state.
+        "update-download" | "update-restart" => {
+            let _ = app.emit("tray", id);
         }
         "quit" => app.exit(0),
         // As net::flush_dns does on a Mac, but keeping why it failed (a closed password prompt says nothing).
         "flush" => change(app, || crate::change::elevate(&Request::FlushDns)),
         "renew" => with_online(app, |a| crate::change::elevate(&Request::Renew { index: a.index, name: a.name.clone(), cycle: false })),
-        "share-stop" => {
+        id if id.starts_with("share-stop:") => {
             let app2 = app.clone();
+            let Some((public, private)) = id["share-stop:".len()..].split_once(':') else { return };
+            let Ok(public) = public.parse() else { return };
+            let Ok(private) = private.split(',').map(str::parse).collect::<Result<Vec<u32>, _>>() else { return };
             change(app, move || {
-                let s = crate::mac::share_state();
-                let private = *s.private.first().ok_or("Internet Sharing has no adapter to stop")?;
-                crate::change::elevate(&Request::Share { public: s.public, private, on: false, scope: None, restore: None })?;
+                crate::change::elevate(&Request::StopSharedSession { public, private })?;
                 let _ = app2.emit("tray", "share-stopped");   // the page forgets its record of it
                 Ok(())
             })
