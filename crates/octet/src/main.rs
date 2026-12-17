@@ -350,11 +350,46 @@ async fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
     }).await
 }
 
+/// macOS: the page height IP & DNS needs (its Profile row included, ending 24 px above the action bar), and the least
+/// a dragged window keeps (below PAGE_FIT, IP & DNS scrolls). Windows keeps tauri.conf.json's fixed 516.
+#[cfg(target_os = "macos")]
+const PAGE_FIT: f64 = 557.0;
+#[cfg(target_os = "macos")]
+const PAGE_MIN: f64 = 440.0;
+
 /// The page has painted its first frame: show the window now, so it never opens white.
+/// `height`: the page's own height, which on a Mac sets the window's (see `fit_mac`).
 #[tauri::command]
-fn ready(window: tauri::WebviewWindow) {
+fn ready(window: tauri::WebviewWindow, height: Option<f64>) {
+    #[cfg(target_os = "macos")]
+    if let Some(h) = height.filter(|h| *h > 0.0) {
+        fit_mac(&window, h);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = height;
     let _ = window.show();
     let _ = window.set_focus();
+}
+
+/// macOS keeps its title bar inside the window's height, so the page had that much less than on Windows and IP & DNS's
+/// last rows went under the action bar. The window opens tall enough for the whole page over the title bar (measured
+/// from what the page got, so any macOS and title bar), but never taller than the screen's usable area; its height can
+/// then be dragged, between PAGE_MIN and that area. The width stays: the form's columns are laid out for it.
+#[cfg(target_os = "macos")]
+fn fit_mac(w: &tauri::WebviewWindow, page: f64) {
+    use tauri::LogicalSize;
+    let (Ok(size), Ok(scale)) = (w.outer_size(), w.scale_factor()) else { return };
+    let outer = size.to_logical::<f64>(scale);
+    let chrome = (outer.height - page).max(0.0);   // the title bar, as this Mac draws it
+    let room = w.current_monitor().ok().flatten()
+        .map(|m| m.work_area().size.to_logical::<f64>(m.scale_factor()).height)
+        .unwrap_or(f64::MAX);
+    let height = (PAGE_FIT + chrome).min(room);
+    let _ = w.set_resizable(true);
+    let _ = w.set_min_size(Some(LogicalSize::new(outer.width, (PAGE_MIN + chrome).min(height))));
+    let _ = w.set_max_size(Some(LogicalSize::new(outer.width, room.max(height))));
+    let _ = w.set_size(LogicalSize::new(outer.width, height));
+    let _ = w.center();
 }
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();

@@ -451,6 +451,9 @@ button, input, select { font: inherit; color: inherit; }
 .sfoot.busy > span[data-k] { cursor: default; color: var(--muted); }   /* nothing to point at until the sweep is done */
 .sfoot > span[data-k].on { background: color-mix(in oklch, var(--accent) 12%, transparent); color: var(--ink); }
 /* Info: what this adapter has, read-only, grouped. A row copies its value; the footer copies it all as text. */
+/* IP & DNS needs a 557 px page since its Profile row. Shorter (Windows' fixed 516, a Mac window dragged short) it
+   scrolls, instead of hiding its last rows under the action bar. */
+#page-ip { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 #page-info:not([hidden]) { display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; scrollbar-gutter: stable; }
 .info { display: flex; flex-direction: column; }
 .igroup { display: grid; grid-template-columns: 120px minmax(0, 1fr) 20px; padding: var(--s2) 0; }
@@ -5178,7 +5181,8 @@ sel = Math.max(0, firstVisible());
 });
 setRail(true, true);
 // The window stays hidden until this first frame is drawn (no white flash).
-if (tauri) requestAnimationFrame(() => requestAnimationFrame(() => invoke("ready").catch(() => {})));
+// With the page's height: on a Mac the window fits the page and the screen from it (see `fit_mac`, main.rs).
+if (tauri) requestAnimationFrame(() => requestAnimationFrame(() => invoke("ready", { height: innerHeight }).catch(() => {})));
 // Demo: every state the app can show, reached through the real code paths. #<scenario> links straight to one.
 const scenarios = {
   "Adapters": {
