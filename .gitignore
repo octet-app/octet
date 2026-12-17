@@ -12,3 +12,6 @@
 
 # Agent tool state (oh-my-claudecode); under ui/ it would also be packed into the exe
 .omc/
+
+# Finder's folder view settings (macOS)
+.DS_Store
