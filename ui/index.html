@@ -3411,9 +3411,9 @@ const links = {
   issue: "https://github.com/octet-app/octet/issues/new",   // the app adds the version and system (Rust, main.rs)
 };
 // About: what this version brought, and the system in one line for a ticket or an issue.
-const NEWS = { v: "0.4.3",
-  en: ["Adapter refresh keeps pending edits when reads overlap", "Share keeps a restore option after an incomplete setup on Windows", "Retry restarting after an update without downloading it again"],
-  th: ["รีเฟรชอะแดปเตอร์พร้อมกันแล้วคงค่าที่กำลังแก้ไว้", "ถ้าเริ่มแชร์บน Windows ไม่สำเร็จบางส่วน ยังมีตัวเลือกคืนค่าเดิม", "ถ้ารีสตาร์ทหลังอัปเดตไม่สำเร็จ ลองใหม่ได้ทันที"] }
+const NEWS = { v: "0.4.4",
+  en: ["Scan reaches the network behind a VPN", "Release and renew asks for permission once", "The adapter list catches up after a change made while Octet was busy"],
+  th: ["สแกนวงที่อยู่หลัง VPN ได้แล้ว", "Release แล้ว Renew ขอสิทธิ์แค่ครั้งเดียว", "รายการอะแดปเตอร์ตามทัน แม้เน็ตเปลี่ยนตอน Octet กำลังทำงานอื่น"] }
 // The app asks Tauri for its version (above); the demo, here and on the website, shows the version these notes are for.
 if (!tauri) { $("s-version").textContent = NEWS.v; updShow(); }
 function renderAbout() {
