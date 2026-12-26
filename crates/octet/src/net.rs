@@ -399,6 +399,17 @@ fn resolve(ip: Ipv4Addr, index: u32) -> Option<String> {
     row_mac(&row)
 }
 
+/// The address this computer would send from to reach `ip`: tells which adapter, or VPN, the route goes through.
+/// Connecting a UDP socket only looks the route up; nothing is sent.
+pub fn route_source(ip: Ipv4Addr) -> Option<Ipv4Addr> {
+    let s = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    s.connect((ip, 9)).ok()?;
+    match s.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(a) if !a.is_unspecified() => Some(a),
+        _ => None,
+    }
+}
+
 /// Who holds an address, for the Scan grid.
 #[derive(serde::Serialize, Debug, PartialEq)]
 pub struct Host {
@@ -493,6 +504,13 @@ mod tests {
         assert!(lo.ms.is_some());
         // TEST-NET-1 is never assigned, so nothing answers and nothing is cached.
         assert_eq!(super::scan_host(std::net::Ipv4Addr::new(192, 0, 2, 77), None, 1), None);
+    }
+
+    #[test]
+    fn route_source_follows_the_route() {
+        use std::net::Ipv4Addr;
+        assert_eq!(super::route_source(Ipv4Addr::LOCALHOST), Some(Ipv4Addr::LOCALHOST));
+        assert_eq!(super::route_source(Ipv4Addr::new(127, 0, 0, 77)).map(|a| a.is_loopback()), Some(true));
     }
 
     #[test]

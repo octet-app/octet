@@ -75,7 +75,7 @@ Run `node scripts/check-update-state.cjs` to exercise Settings and tray requests
 | Update | Only the primary instance runs staging cleanup in Tauri setup. A second launch hands off before it can remove files belonging to an active update. |
 | DHCP | After ten seconds, show that DHCP is still pending. Keep the form locked through the native operation and readback, including a Windows Release/Renew cycle. |
 | Ping | Bind samples to the current adapter and source address. If the selected adapter disappears, stop issuing probes for it. |
-| Scan | Bind the grid to the adapter, source, range and gateway. Recompute network boundaries when the prefix changes. A late response belongs to the picker or host menu that requested it. |
+| Scan | Bind the grid to the adapter, source, range and gateway. Recompute network boundaries when the prefix changes. A /31 or /32 address (a VPN) scans the /24 around it, by ping only. A typed range that the system routes into a VPN is asked from the VPN's address. The range list also offers what connected VPNs route (Windows); when that VPN goes, the scan returns to the adapter's own range. A late response belongs to the picker or host menu that requested it. |
 | Share discovery | Discard obsolete results and stop scheduling sweep requests once the active adapter or sharing session changes. |
 
 Run `node scripts/check-adapter-state.cjs` for configuration and sharing transitions and `node scripts/check-diagnostics.cjs` for Ping and Scan. Native tests exercise the platform-specific guards. The mocked tests do not change a host's network settings.

@@ -506,7 +506,7 @@ button, input, select { font: inherit; color: inherit; }
 .sown.open .slist button { opacity: 1; transform: none; transition-delay: 0s, calc(60ms + var(--i, 0) * 40ms), calc(60ms + var(--i, 0) * 40ms); }
 .slist button:hover, .slist button:focus-visible { background: var(--hover); outline: none; }
 .slist button i { font-size: 16px; color: var(--muted); }
-.slist button em { font-style: normal; font-size: 12px; color: var(--faint); }
+.slist button em { font-style: normal; font-size: 12px; color: var(--faint); max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slist button.on, .slist button.on i { color: var(--accent); }
 .sown .ip, .sown .prefix { border: 0; background: transparent; box-shadow: none; height: calc(var(--row-h) - 4px); }
 .sown .ip.short { width: 132px; padding: 0 4px; }
@@ -520,7 +520,7 @@ button, input, select { font: inherit; color: inherit; }
 .scaret i { font-size: 13px; transition: transform 180ms var(--ease-out); }
 .scaret[aria-expanded="true"] i { transform: rotate(180deg); }
 .smap { margin-left: var(--s2); }
-.snote { color: var(--faint); }
+.snote { color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ifoot-say { flex: 1; min-width: 0; font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #share-foot { min-width: 0; }
 #share-say { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
@@ -1561,6 +1561,9 @@ const demoInvoke = (cmd, a = {}) => new Promise((res, rej) => setTimeout(() => {
   if (cmd === "vendor") return res(demo.vendors[a.mac.replace(/[^0-9A-F]/gi, "").slice(0, 6).toUpperCase()] ?? null);
   if (cmd === "hostname") return res(demo.names[a.address] ?? demo.taken[a.address]?.[1] ?? null);
   if (cmd === "public_ip") return demo.outcome === "fail" ? rej("offline") : res(demoWho);   // Cloudflare's view of the connection, as the speed test gets it
+  if (cmd === "vpn_ranges") return res([{ name: "Tailscale", desc: "Tailscale Tunnel", source: "100.101.5.7", ip: "10.20.30.0", prefix: 24, tunnel: true },
+    { name: "Head office", desc: "Head office", source: "10.77.0.5", ip: "192.168.60.0", prefix: 24, tunnel: true }]);
+  if (cmd === "route_source") return res(a.address.startsWith("10.20.") ? "100.101.5.7" : adapters[0].cfg.address);   // the VPN carries 10.20.x
   if (cmd === "scan_host") {
     const [n3, h] = [a.address.split(".").slice(0, 3).join("."), +a.address.split(".")[3]];
     const me = adapters.find(x => x.cfg.address === a.address), gw = adapters.some(x => x.cfg.gateway === a.address);
@@ -2445,7 +2448,7 @@ function refresh(quiet) {
 }
 // Windows reports cable, Wi-Fi and address changes; coming back to the window re-reads too.
 let netTimer = 0;
-tauri?.event.listen("net-changed", () => { clearTimeout(netTimer); netTimer = setTimeout(() => refresh(true), 600); });
+tauri?.event.listen("net-changed", () => { clearTimeout(netTimer); netTimer = setTimeout(() => { refresh(true); vpnRead(); }, 600); });
 if (tauri) addEventListener("focus", () => { if (Date.now() - lastRead > 2000) refresh(true); });
 
 const tools = $("tools");
@@ -4505,21 +4508,44 @@ $("scan-grid").append(...scan.blocks.flatMap((g, b) => b ? [scan.divs[b], g] : [
 // Where block b starts, in the grid's scroll space.
 const scanTop = b => scan.blocks[b].offsetTop - $("scan-grid").offsetTop;
 const scanGo = (b, how = calm.matches ? "instant" : "smooth") => $("scan-grid").scrollTo({ top: scanTop(b), behavior: how });
-$("scan-again").onclick = () => scanStart(true);
+$("scan-again").onclick = async () => { await vpnRead(); scanStart(true); };
 // The range swept: the adapter's own unless another was picked from the header (a secondary IP's, or one typed in).
 // `src` is the address the pings go out from: the adapter's own address inside that range, or its main one.
 const netOf = (ip, p) => p > 0 ? (ipNum(ip) >>> (32 - p)) << (32 - p) >>> 0 : 0;
+// A VPN hands out one address (/32), or a pair (/31): not a range, so the /24 around it stands in, reached by ping only (`tun`).
 const scanRanges = a => {
   const all = [[a.cfg.address, a.cfg.subnet], ...(a.extraIps || []).map((ip, i) => [ip, a.extraSubnets?.[i]])]
-    .filter(([ip]) => validIp(ip || "")).map(([ip, m]) => ({ ip, prefix: prefixOf(m || "") > 0 ? prefixOf(m) : 24 }));
+    .filter(([ip]) => validIp(ip || "")).map(([ip, m]) => {
+      const p = prefixOf(m || "");
+      return p > 30 ? { ip, prefix: 24, tun: true } : { ip, prefix: p > 0 ? p : 24 };
+    });
   return all.filter((x, i) => all.findIndex(y => y.prefix === x.prefix && netOf(y.ip, y.prefix) === netOf(x.ip, x.prefix)) === i);
 };
 const scanBasis = a => {
   if (scan.pickFor !== a?.id) { scan.pick = null; scan.typed = false; scan.pickFor = a?.id; }
   const own = a ? scanRanges(a) : [], r = scan.pick ?? own[0];
   if (!r) return null;
+  // Behind a VPN: its own way, even when this LAN has the same numbers.
+  if (r.vpn) return { ...r, src: r.vpn, off: true, tun: false };
   const home = own.find(o => inNet(r.ip, o.ip, Math.max(o.prefix, 1)));
-  return { ...r, src: home?.ip ?? a.cfg.address, off: !home };
+  return { ...r, src: home?.ip ?? a.cfg.address, off: !home || !!home.tun, tun: !!home?.tun };
+};
+// The ranges connected VPNs carry, for the list: Windows' own VPNs (L2TP, IKEv2, SSTP) are no adapter in the sidebar.
+let vpns = [];
+async function vpnRead() {
+  vpns = (await net("vpn_ranges").catch(() => [])).filter(v => v.tunnel || kind(v) === "vpn");
+  if (!scan.pick?.vpn || vpns.some(v => v.source === scan.pick.vpn && v.ip === scan.pick.ip && v.prefix === scan.pick.prefix)) return;
+  scan.pick = null;   // that VPN is gone
+  if (page === "scan") scanStart(true);
+}
+// End of vpnRead
+// A range that Windows or macOS sends into a VPN stays silent when asked from the Wi-Fi's own address: the VPN's address
+// to ask from, or null. Only for a VPN: the same 192.168.x may sit behind Wi-Fi and Ethernet both, and there the adapter you picked counts.
+const scanVia = async (a, ip) => {
+  const [src] = await Promise.all([net("route_source", { address: ip }).catch(() => null), vpnRead()]);   // the list has its name
+  if (!src || ownsIp(a, src)) return null;
+  const o = adapters.find(x => ownsIp(x, src));   // none: macOS doesn't list its VPNs
+  return !o || o.ppp || ["vpn", "virtual"].includes(kind(o)) ? src : null;
 };
 const scanBase = () => { const b = scanBasis(adapters[sel]); return b ? b.ip.split(".").slice(0, 3).join(".") : ""; };
 // Is this address anywhere on the grid?
@@ -4531,7 +4557,7 @@ function scanStart(again = false) {
   $("scan-grid").classList.toggle("off", !live);
   $("scan-again").disabled = !live;
   const p = live ? basis.prefix : -1, base = live ? ipNum(basis.ip) : 0;
-  Object.assign(scan, { src: live ? basis.src : "", off: live && basis.off });
+  Object.assign(scan, { src: live ? basis.src : "", off: live && basis.off, tun: live && basis.tun, vpn: live && basis.vpn });
   const netA = p > 0 ? (base >>> (32 - p)) << (32 - p) >>> 0 : -1, bcA = p > 0 ? (netA | (2 ** (32 - p) - 1)) >>> 0 : -1;
   // Blocks: the whole subnet when it fits, else the adapter's own /24, plus the gateway's when it sits in another one.
   const fits = live && p > 0 && p < 24 && 2 ** (24 - p) <= MAXB, mine = (base >>> 8) << 8 >>> 0, gw = a?.cfg.gateway;
@@ -4549,7 +4575,7 @@ function scanStart(again = false) {
   // Filled in once the gateway's MAC is known (the key includes it: 192.168.1.x at home and at work are different networks).
   clearTimeout(scanWait);
   let memKey = "", mem = { ips: {} };
-  const run = ++scan.run; Object.assign(scan, { key, net, n, first, starts, hosts: {}, done: 0, proxy: false, stand: [] });
+  const run = ++scan.run; Object.assign(scan, { key, net, n, first, starts, hosts: {}, done: 0, proxy: false, stand: [], via: null });
   scanMenu(null);
   scan.blocks.forEach((g, b) => { g.hidden = scan.divs[b].hidden = b >= n; scan.divs[b].innerHTML = b < n ? `<span>${numIp(starts[b])}<i>/24</i></span>` : ""; });
   scanMap(n);
@@ -4590,7 +4616,7 @@ function scanStart(again = false) {
       }
       // Quiet now but in use within the hour: a phone asleep, not a free address.
       const since = (!got || got.proxy) && Date.now() - (mem.ips[ip] ?? 0) < SEEN_MS ? Date.now() - mem.ips[ip] : 0;
-      const kind = ownsIp(a, ip) ? "me" : ip === a.cfg.gateway ? "gw" : since ? "used seen" : got?.proxy || (!got && scan.proxy) ? "maybe" : got ? "used" : "free";
+      const kind = scanRole(a, ip) || (since ? "used seen" : got?.proxy || (!got && scan.proxy) ? "maybe" : got ? "used" : "free");
       if (kind === "maybe") got = { proxy: true };
       if (since) got = { since };
       if (kind === "used") mem.ips[ip] = Date.now();
@@ -4622,7 +4648,12 @@ function scanStart(again = false) {
   // Proxy ARP (MikroTik Hotspot and the like): the router answers ARP for every address, so its MAC shows on empty ones.
   // Such an address counts as in use only if it answers ping or a common port itself; otherwise it is likely free.
   const gwIp = a.cfg.gateway, gwMac = !scan.off && validIp(gwIp || "") ? scanAsk(gwIp, a, scan.src).then(x => x?.mac ?? null) : Promise.resolve(null);
-  const ready = gwMac.then(m => { memKey = `${net}|${n}|${gwIp}|${m ?? ""}`; mem = seenLoad(memKey); if (run === scan.run) scan.proxy = !!mem.proxy; });
+  // Found past the router (pin): it answered from this adapter, so it is asked from there again.
+  const via = scan.vpn ? scan.vpn : scan.off && !scan.tun && !scan.pick?.pin ? scanVia(a, numIp(Math.max(mine, netA) + 1)) : null;
+  const ready = Promise.all([gwMac, via]).then(([m, v]) => {
+    memKey = `${net}|${n}|${gwIp}|${m ?? ""}${v ? `|${v}` : ""}`; mem = seenLoad(memKey);
+    if (run === scan.run) { scan.proxy = !!mem.proxy; scan.via = v; scanTell(); }
+  });
   const confirm = async (ip, x) => {
     if (!x?.mac || x.ms != null || ip === gwIp || ownsIp(a, ip) || x.mac !== await gwMac || run !== scan.run) return x;
     const open = await Promise.any(PROXY_PORTS.map(port => scanTcp(ip, port, basis.src)
@@ -4635,7 +4666,10 @@ function scanStart(again = false) {
     while (todo.length && run === scan.run && !(scan.proxy && w >= 16)) {
       const i = todo.shift(), ip = numIp(scan.at4(i));
       if (!todo.length) sent = performance.now();
-      const res = await confirm(ip, await scanAsk(ip, a, scan.src));
+      const ask = () => scanAsk(ip, a, scan.via || scan.src);
+      // Past a router or VPN the first ping is often lost while the far side looks up the device's MAC, so silence is
+      // asked about once more (one office: 30 answered the first, 13 more the second).
+      const res = await confirm(ip, await ask() ?? (scan.off && run === scan.run ? await ask() : null));
       if (run !== scan.run) return;
       q.push([i, res]); got++;
     }
@@ -4684,6 +4718,8 @@ $("scan-grid").addEventListener("scroll", () => { scanSpy(); if (scan.menu !== n
 for (const ev of ["wheel", "touchstart", "keydown"]) $("scan-grid").addEventListener(ev, () => scan.follow = false, { passive: true });
 // This PC holds the address: its main one or any extra one.
 const ownsIp = (a, ip) => ip === a.cfg.address || (a.extraIps || []).includes(ip);
+// What an address on the grid is to this PC. Behind a VPN, the LAN's own address and gateway are someone else's.
+const scanRole = (a, ip) => scan.vpn ? (ip === scan.vpn ? "me" : "") : ownsIp(a, ip) ? "me" : ip === a.cfg.gateway ? "gw" : "";
 // scanStart has its own `net` (the /24), so the call to Rust lives out here.
 const scanAsk = (ip, a, src) => net("scan_host", { address: ip, source: src || a.cfg.address, index: a.index ?? 0 }).catch(() => null);
 // Addresses seen in use, per network, for an hour: one scan is a snapshot, phones sleep and wake.
@@ -4704,7 +4740,7 @@ function scanSays(ip, x, a) {
   // A MAC with the "locally administered" bit is made up by the device (phones and laptops do this for privacy): no maker to find.
   const priv = x?.mac && parseInt(x.mac.slice(0, 2), 16) & 2;
   const maker = x && (x.vendor || (priv ? L("Private MAC (phone or laptop)", "Private MAC (มือถือ/โน้ตบุ๊ก)") : L("Unknown maker", "ไม่ทราบยี่ห้อ")));
-  const role = ownsIp(a, ip) ? L("This PC", "เครื่องนี้") : ip === a.cfg.gateway ? "Gateway" : "";
+  const role = { me: L("This PC", "เครื่องนี้"), gw: "Gateway" }[scanRole(a, ip)] ?? "";
   if (x?.alias) return [ip, L("In use: the router's own address (same MAC as the gateway)", "ใช้อยู่: เป็นอีก IP ของ Router (MAC เดียวกับ Gateway)"), x.mac].join("\n");
   if (x?.since) { const m = Math.max(1, Math.round(x.since / 60000)); return [ip, L(`In use ${m} min ago, quiet now`, `ใช้อยู่เมื่อ ${m} นาทีก่อน ตอนนี้เงียบ`)].join("\n"); }
   if (x?.proxy) return [ip, L("Likely free: only the router answered for it", "น่าจะว่าง: มีแค่ Router ตอบแทน")].join("\n");
@@ -4721,8 +4757,10 @@ function scanTell() {
   const key = (k, cls, label, n) => `<span data-k="${k}" role="button" tabindex="0"><i class="key" style="background:${cls}"></i>${label}${n !== undefined ? ` <b>${n}</b>` : ""}</span>`;
   // Nobody else answered on Wi-Fi: hotel and guest networks keep devices from seeing each other (client isolation).
   const alone = scan.total && scan.done >= scan.total && !scan.off && !used && !maybe && adapters[sel]?.wifi;
-  const note = alone ? L("No one answered: this Wi-Fi may keep devices apart", "ไม่มีใครตอบ: Wi-Fi นี้อาจกันเครื่องไม่ให้เห็นกัน") : scan.note;
-  const html = !scan.net ? "" : (note ? `<span class="snote">${note}</span>` : "") + (scan.off ? "" : key("me", "var(--ok)", L("This PC", "เครื่องนี้")) + key("gw", "var(--gw)", "Gateway"))
+  const note = alone ? L("No one answered: this Wi-Fi may keep devices apart", "ไม่มีใครตอบ: Wi-Fi นี้อาจกันเครื่องไม่ให้เห็นกัน")
+    : scan.tun ? L("Ping only", "ใช้ ping อย่างเดียว")
+    : scan.via ? L("Ping only, ", "ใช้ ping อย่างเดียว ") + viaName(scan).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`) : scan.note;
+  const html = !scan.net ? "" : (note ? `<span class="snote">${note}</span>` : "") + (scan.off && !scan.tun ? "" : key("me", "var(--ok)", L("This PC", "เครื่องนี้"))) + (scan.off ? "" : key("gw", "var(--gw)", "Gateway"))
     + key("used", "color-mix(in oklch, var(--accent) 70%, transparent)", L("In use", "ใช้อยู่"), used) + key("free", "color-mix(in oklch, var(--faint) 40%, transparent)", scan.off ? L("No answer", "ไม่ตอบ") : L("Free", "ว่าง"), free).repeat(maybe && !free ? 0 : 1)
     + (maybe ? key("maybe", "color-mix(in oklch, var(--faint) 40%, transparent)", L("Likely free", "น่าจะว่าง"), maybe) : "");
   // Called every frame of a scan: when only the counts moved, only they are written, not the whole footer.
@@ -4819,27 +4857,38 @@ function setScanPicks(open) {
   m.innerHTML = "";
   scanRanges(a).forEach((r, i) => {
     const b = document.createElement("button"); b.setAttribute("role", "menuitem"); b.style.setProperty("--i", i);
-    const on = cur && cur.prefix === r.prefix && netOf(cur.ip, r.prefix) === netOf(r.ip, r.prefix);
+    const on = cur && !cur.vpn && cur.prefix === r.prefix && netOf(cur.ip, r.prefix) === netOf(r.ip, r.prefix);
     b.className = on ? "on" : "";
     b.innerHTML = `<i class="ph ${i ? "ph-plus-circle" : "ph-house-line"}"></i><span></span><em></em>`;
-    b.children[1].textContent = `${r.ip}/${r.prefix}`;
+    b.children[1].textContent = `${r.tun ? numIp(netOf(r.ip, r.prefix)) : r.ip}/${r.prefix}`;
     b.children[2].textContent = i ? "Advanced" : L("main", "หลัก");
     b.onclick = e => { e.stopPropagation(); clearTimeout(scanWait); setScanPicks(false); scan.pick = i ? r : null; scan.pickFor = a.id; scanStart(true); $("scan-pick").focus(); };
     m.append(b);
   });
-  // Networks found past the router (Find networks), then the button that looks for them.
-  const own = scanRanges(a), found = foundNets(a).filter(f => !own.some(o => netOf(o.ip, 24) === netOf(f.ip, 24)));
-  found.forEach((r, k) => {
+  // Behind a connected VPN. The selected adapter's own range is above already.
+  const own = scanRanges(a), behind = vpns.filter(v => !(ownsIp(a, v.source) && own.some(o => o.prefix === v.prefix && netOf(o.ip, o.prefix) === ipNum(v.ip))));
+  behind.forEach((v, k) => {
     const b = document.createElement("button"); b.setAttribute("role", "menuitem"); b.style.setProperty("--i", own.length + k);
-    const on = cur && cur.prefix === r.prefix && netOf(cur.ip, r.prefix) === netOf(r.ip, r.prefix);
+    b.className = cur?.vpn === v.source && cur.prefix === v.prefix && cur.ip === v.ip ? "on" : "";
+    b.innerHTML = `<i class="ph ph-lock-key"></i><span></span><em></em>`;
+    b.children[1].textContent = `${v.ip}/${v.prefix}`;
+    b.children[2].textContent = v.name; b.title = L(`through ${v.name}`, `ผ่าน ${v.name}`);
+    b.onclick = e => { e.stopPropagation(); clearTimeout(scanWait); setScanPicks(false); scan.pick = { ip: v.ip, prefix: v.prefix, vpn: v.source }; scan.pickFor = a.id; scanStart(true); $("scan-pick").focus(); };
+    m.append(b);
+  });
+  // Networks found past the router (Find networks), then the button that looks for them.
+  const found = foundNets(a).filter(f => !own.some(o => netOf(o.ip, 24) === netOf(f.ip, 24)));
+  found.forEach((r, k) => {
+    const b = document.createElement("button"); b.setAttribute("role", "menuitem"); b.style.setProperty("--i", own.length + behind.length + k);
+    const on = cur && !cur.vpn && cur.prefix === r.prefix && netOf(cur.ip, r.prefix) === netOf(r.ip, r.prefix);
     b.className = on ? "on" : "";
     b.innerHTML = `<i class="ph ph-path"></i><span></span><em></em>`;
     b.children[1].textContent = `${r.ip}/${r.prefix}`;
     b.children[2].textContent = L("via router", "ผ่าน Router");
-    b.onclick = e => { e.stopPropagation(); clearTimeout(scanWait); setScanPicks(false); scan.pick = r; scan.pickFor = a.id; scanStart(true); $("scan-pick").focus(); };
+    b.onclick = e => { e.stopPropagation(); clearTimeout(scanWait); setScanPicks(false); scan.pick = { ...r, pin: true }; scan.pickFor = a.id; scanStart(true); $("scan-pick").focus(); };
     m.append(b);
   });
-  const f = document.createElement("button"); f.setAttribute("role", "menuitem"); f.className = "sfind"; f.style.setProperty("--i", own.length + found.length);
+  const f = document.createElement("button"); f.setAttribute("role", "menuitem"); f.className = "sfind"; f.style.setProperty("--i", own.length + behind.length + found.length);
   f.innerHTML = `<i class="ph ph-magnifying-glass"></i><span></span><em></em>`;
   f.children[1].textContent = L("Find networks", "หาวงอื่น");
   f.title = L("Pings .1 and .254 of every 192.168.x network through the router; the ones that answer join this list",
@@ -4883,7 +4932,7 @@ async function findNets(a, btn) {
     if (f) f.children[1].textContent = L("None answered", "ไม่มีวงไหนตอบ");
   }
 }
-$("scan-pick").onclick = e => { e.stopPropagation(); setScanPicks(!$("scan-own").classList.contains("open")); };
+$("scan-pick").onclick = async e => { e.stopPropagation(); await vpnRead(); setScanPicks(!$("scan-own").classList.contains("open")); };
 document.addEventListener("click", e => { if (!e.target.closest("#scan-own")) setScanPicks(false); });
 $("scan-own-pfx").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, ""); scanTyped(); });
 // The ports worth a look on a LAN: the ones that say what a device is and how to reach it.
@@ -4913,7 +4962,7 @@ async function scanPorts(h, cell, ip) {
   // Checked all at once; the open ones come in together when it is done, the menu opening down to them like an accordion.
   // How long a port may take: a few of this device's ping times, it answers a connect about as fast.
   const wait = Math.min(400, Math.max(120, (scan.hosts[h]?.ms ?? 20) * 4 + 80));
-  const got = await Promise.all(PORTS.map(([port]) => net("tcping", { address: ip, port, source: scan.src || a.cfg.address, timeout: wait }).catch(() => null)));
+  const got = await Promise.all(PORTS.map(([port]) => net("tcping", { address: ip, port, source: scan.via || scan.src || a.cfg.address, timeout: wait }).catch(() => null)));
   if (scan.menu !== h || !m.contains(spin)) return;
   const open = PORTS.map(([port, what], k) => [port, what, got[k]?.open]).filter(x => x[2] !== undefined).sort((x, y) => x[0] - y[0]);
   const from = [m.offsetHeight, m.style.top];
@@ -5107,7 +5156,7 @@ $("info-copy").onclick = () => {
 // The adapter way was refused (a VPN's kill switch), so the answer came the normal way: say which adapter that was.
 function viaName(m) {
   if (m?.via === undefined) return "";
-  const a = adapters.find(x => x.cfg?.address === m.via);
+  const a = adapters.find(x => x.cfg?.address === m.via) ?? vpns.find(v => v.source === m.via);
   return a ? L(`through ${a.name}`, `ผ่าน ${a.name}`) : L("through VPN", "ผ่าน VPN");
 }
 async function infoPublic() {
@@ -5223,6 +5272,9 @@ const scenarios = {
     pgscan: ["Scan", () => showPage("scan")],
     pgproxy: ["Scan, router answers for every address (proxy ARP)", () => { demo.proxyArp = true; showPage("scan"); }],
     pgscan2: ["Scan, with a second IP", () => { Object.assign(adapters[sel], { extraIps: ["192.168.1.50"], extraSubnets: ["255.255.255.0"] }); showPage("scan"); }],
+    pgvpn: ["Scan, through a VPN adapter", async () => { await go(4); showPage("scan"); }],
+    pgvpn2: ["Scan, a range behind the VPN from Wi-Fi", async () => { await go(0); Object.assign(scan, { pick: { ip: "10.20.30.0", prefix: 24 }, pickFor: adapters[0].id }); showPage("scan"); }],
+    pgvpn3: ["Scan, the list with VPN ranges", async () => { await go(0); showPage("scan"); setTimeout(() => $("scan-pick").click(), 600); }],
     pginfo: ["Info", () => showPage("info")],
     pgshare: ["Share, a router joined", async () => { adapters[1].state = "up"; await go(1); showPage("share"); setTimeout(() => $("share-go").click(), 600); }],
   },
