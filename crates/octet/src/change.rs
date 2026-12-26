@@ -37,7 +37,7 @@ pub enum Request {
         was_first: String,
     },
     Release { index: u32, name: String },
-    /// `cycle`: release first, in the same elevated run (one password prompt on macOS).
+    /// `cycle`: release first, in the same elevated run (one permission prompt).
     Renew { index: u32, name: String, #[serde(default)] cycle: bool },
     Enable { index: u32, name: String, on: bool },
     /// IPv6 on or off for one adapter (Info's switch); IPv4 is left as it is.
@@ -903,6 +903,8 @@ mod tests {
         assert!(commands(&apply(c, true, false)).is_err());
         assert!(commands(&Request::Renew { index: 1, name: "a\" & calc".into(), cycle: false }).is_err());
         assert!(commands(&Request::Release { index: 1, name: "*".into() }).is_err());
+        let cycle = commands(&Request::Renew { index: 4, name: "Wi-Fi".into(), cycle: true }).unwrap();
+        assert_eq!(cycle, [cmd(&["octet:lease", "4", "release"]), cmd(&["octet:lease", "4", "renew"])], "both in one elevated run");
     }
 
     #[test]
