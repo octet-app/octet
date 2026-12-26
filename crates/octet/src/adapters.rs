@@ -199,6 +199,34 @@ pub fn read() -> Result<Vec<Adapter>, String> {
     native::read().map(shape)
 }
 
+/// A range an adapter's routes lead to, for the Scan list: the UI keeps the ones behind a VPN.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct VpnRange {
+    pub name: String,
+    pub desc: String,
+    /// The adapter's own address: what to ask from.
+    pub source: Ipv4Addr,
+    pub ip: Ipv4Addr,
+    pub prefix: u8,
+    /// A VPN by its type (dial-up, tunnel); others may still be one by name.
+    pub tunnel: bool,
+}
+
+/// Every connected adapter's private ranges. ponytail: none on macOS, where a range is typed instead; read `netstat -rn` if asked for.
+pub fn vpn_ranges() -> Vec<VpnRange> {
+    #[cfg(windows)]
+    return native::vpn_ranges();
+    #[cfg(not(windows))]
+    vec![]
+}
+
+/// A route worth offering to scan: private (or 100.64/10, Tailscale's), and neither one host nor most of the internet.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn scannable(ip: Ipv4Addr, prefix: u8) -> bool {
+    let [a, b, ..] = ip.octets();
+    (16..=30).contains(&prefix) && (ip.is_private() || (a == 100 && b & 0xC0 == 64))
+}
+
 #[cfg(test)]
 fn read_ps() -> Result<Vec<Adapter>, String> {
     let output = crate::hidden(r"WindowsPowerShell\v1.0\powershell.exe")
@@ -567,6 +595,47 @@ mod native {
             }
         }
         (routes, ifs, firsts)
+    }
+
+    /// See `super::vpn_ranges`. Windows' own VPNs have no driver entry, so `read` never lists them; here they are.
+    pub(super) fn vpn_ranges() -> Vec<super::VpnRange> {
+        const LEAN: GET_ADAPTERS_ADDRESSES_FLAGS = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+        let Ok(buf) = gaa(AF_INET, LEAN) else { return vec![] };
+        let mut routes: Vec<(u32, Ipv4Addr, u8)> = vec![];
+        unsafe {
+            let mut t: *mut MIB_IPFORWARD_TABLE2 = std::ptr::null_mut();
+            if GetIpForwardTable2(AF_INET, &mut t) == 0 {
+                for r in std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize) {
+                    let (ip, prefix) = (Ipv4Addr::from(r.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()), r.DestinationPrefix.PrefixLength);
+                    if super::scannable(ip, prefix) && !routes.contains(&(r.InterfaceIndex, ip, prefix)) {
+                        routes.push((r.InterfaceIndex, ip, prefix));
+                    }
+                }
+                FreeMibTable(t.cast());
+            }
+        }
+        let mut out = vec![];
+        let mut p = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !p.is_null() {
+            let a = unsafe { &*p };
+            p = a.Next;
+            if a.OperStatus != IfOperStatusUp || a.FirstUnicastAddress.is_null() {
+                continue;
+            }
+            let Some(source) = (unsafe { ipv4(&(*a.FirstUnicastAddress).Address) }) else { continue };
+            let index = unsafe { a.Anonymous1.Anonymous.IfIndex };
+            let mut nets: Vec<_> = routes.iter().filter(|r| r.0 == index).map(|r| (r.1, r.2)).collect();
+            // A VPN that takes everything names no range: offer the /24 its address is in.
+            if nets.is_empty() && a.IfType == 23 && source.is_private() {
+                nets.push((Ipv4Addr::from(u32::from(source) & !0xFF), 24));
+            }
+            for (ip, prefix) in nets {
+                let (name, desc) = unsafe { (from_wide(a.FriendlyName), from_wide(a.Description)) };
+                // IF_TYPE_PPP (Windows' own VPNs), IF_TYPE_PROP_VIRTUAL (WireGuard, Tailscale), IF_TYPE_TUNNEL
+                out.push(super::VpnRange { name, desc, source, ip, prefix, tunnel: matches!(a.IfType, 23 | 53 | 131) });
+            }
+        }
+        out
     }
 
     /// What a joined Wi-Fi card is on: network name, 802.11 standard, channel frequency.
@@ -970,6 +1039,24 @@ mod tests {
         assert_eq!((raw.ip, raw.subnet), (s(&["10.0.0.5", "10.0.0.6"]), s(&["255.255.255.0", "255.255.0.0"])));
         let a = &shape(vec![Raw { ip: s(&["10.0.0.5", "10.0.0.6"]), subnet: s(&["24", "16"]), conflict: "10.0.0.6".into(), ..Default::default() }])[0];
         assert_eq!((a.cfg.address.as_str(), a.extra_ips.as_slice(), a.conflict.as_str()), ("10.0.0.5", &s(&["10.0.0.6"])[..], "10.0.0.6"));
+    }
+
+    #[test]
+    fn only_private_ranges_are_offered() {
+        let ok = |s: &str, p| super::scannable(s.parse().unwrap(), p);
+        assert!(ok("192.168.60.0", 24) && ok("10.20.0.0", 16) && ok("172.16.4.0", 22) && ok("100.64.1.0", 24));
+        assert!(!ok("0.0.0.0", 0) && !ok("10.0.0.0", 8), "everything, or the class route Windows adds");
+        assert!(!ok("10.77.0.5", 32) && !ok("8.8.8.0", 24) && !ok("224.0.0.0", 24) && !ok("100.128.0.0", 24));
+    }
+
+    /// `cargo test --release -p octet lists_vpn -- --ignored --nocapture`, with a VPN connected.
+    #[test]
+    #[ignore]
+    fn lists_vpn_ranges_of_this_machine() {
+        let t = std::time::Instant::now();
+        let all = super::vpn_ranges();
+        println!("{:?}", t.elapsed());
+        all.iter().for_each(|r| println!("{r:?}"));
     }
 
     #[test]

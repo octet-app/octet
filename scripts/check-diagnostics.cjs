@@ -73,6 +73,83 @@ function checkScan() {
   assert.equal(state.scan.run, 4);
 }
 
+// Issue #17: a VPN adapter holds a single address (/32), and a range behind a VPN has to leave through the VPN.
+async function checkScanVpn() {
+  const make = (id, name, address, subnet, more = {}) => ({ id, name, desc: '', state: 'up', cfg: { address, subnet, gateway: '' }, ...more });
+  const wifi = make('W', 'Wi-Fi', '192.168.60.100', '255.255.255.0'), tun = make('T', 'WireGuard Tunnel', '10.8.0.2', '255.255.255.255');
+  const dial = make('P', 'Head office', '10.9.0.7', '255.255.255.255', { ppp: true }), lan = make('E', 'Ethernet', '172.16.0.5', '255.255.255.0');
+  wifi.cfg.gateway = '192.168.60.1';
+  async function sweep(sel, pick, routed) {
+    const asked = [], routes = [];
+    const cell = () => ({ classList: { add: noop }, dataset: {}, removeAttribute: noop });
+    const state = vm.createContext({
+      adapters: [wifi, tun, dial, lan], sel, hidden: new Set(), MAXB: 4, $: () => el, L: en => en,
+      scan: { run: 0, blocks: [], cells: Array.from({ length: 1024 }, cell), pick, pickFor: [wifi, tun, dial, lan][sel].id },
+      scanWait: 0, clearTimeout: noop, scanChips: noop, scanTell: noop, setScanPicks: noop, scanMenu: noop, scanMap: noop,
+      scanGo: noop, scanSpy: noop, scanCur: noop, requestAnimationFrame: noop, performance, tauri: true, PROXY_PORTS: [], seenLoad: () => ({ ips: {} }),
+      net: async (cmd, args) => {
+        if (cmd === 'route_source') { routes.push(args.address); return routed; }
+        if (cmd === 'vpn_ranges') return [];
+        asked.push(args); return args.address.endsWith('.77') ? { mac: null, vendor: null, ms: 40 } : null;
+      },
+    });
+    vm.runInContext(section('function kind(a)', 'const kindIcon') + section('const ipNum =', '// Windows times')
+      + section('const validIp =', '\n') + section('const inNet =', '\n') + section('const masks =', 'function ipField')
+      + section('const netOf =', '// Is this address') + 'const numIp = n => [24, 16, 8, 0].map(b => (n >>> b) & 255).join(".");'
+      + section('scan.at4 =', 'scan.has') + section('const ownsIp =', '// Addresses seen') + section('function scanStart(', '// Keyboard: the grid'), state);
+    vm.runInContext('scanStart()', state);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const calls = asked.filter(x => x.address !== wifi.cfg.gateway);
+    return { asked: [...new Map(calls.map(x => [x.address, x])).values()], calls, routes, scan: state.scan };
+  }
+  const range = (ip, pin) => ({ ip, prefix: 24, pin });
+  let r = await sweep(1, null, '10.8.0.2');
+  assert.equal(r.asked.length, 254, 'a /32 VPN adapter scans the /24 around its address');
+  assert(r.asked.every(x => x.source === '10.8.0.2'));
+  assert.equal(r.scan.off, true, 'a tunnel has no ARP: silence there is not a free address');
+  for (const via of ['10.8.0.2', '10.9.0.7', '10.66.0.9']) {   // a named VPN, a dial-up VPN, one Octet doesn't list
+    r = await sweep(0, range('10.20.30.0'), via);
+    assert.equal(r.asked.length, 254);
+    assert(r.asked.every(x => x.source === via), 'a range routed into a VPN is asked through it: ' + via);
+  }
+  r = await sweep(0, range('172.16.0.0'), '172.16.0.5');
+  assert(r.asked.length === 254 && r.asked.every(x => x.source === '192.168.60.100'), 'another ordinary adapter never takes over the selected one');
+  r = await sweep(0, range('192.168.9.0', true), '10.8.0.2');
+  assert(r.asked.every(x => x.source === '192.168.60.100'), 'a network found past the router is asked the way it was found');
+  r = await sweep(0, { ip: '192.168.60.0', prefix: 24, vpn: '10.77.0.5' }, '192.168.60.100');
+  assert.equal(r.scan.off, true);
+  assert(r.asked.length === 253 && r.asked.every(x => x.source === '10.77.0.5'), 'a VPN range from the list goes through the VPN, even when this LAN has the same numbers');
+  assert.equal(r.routes.length, 0);
+  r = await sweep(0, null, '10.8.0.2');
+  assert.equal(r.routes.length, 0, "the adapter's own subnet never asks for a route");
+  assert(r.asked.length === 253 && r.asked.every(x => x.source === '192.168.60.100'));
+  assert.equal(r.calls.length, 253, 'on the LAN itself, ARP answers: one ask each');
+  // The far router drops the first ping while it looks up the MAC, so silence past it is asked about twice.
+  r = await sweep(1, null, '10.8.0.2');
+  assert.equal(r.calls.length, 253 * 2 + 1, 'behind a VPN: silent ones twice, the one that answered once');
+}
+
+// The ranges a connected VPN carries join the Scan list, and leave it with the VPN.
+async function checkVpnRanges() {
+  let list = [
+    { name: 'Wi-Fi', desc: 'Qualcomm', source: '192.168.60.100', ip: '192.168.60.0', prefix: 24, tunnel: false },
+    { name: 'Office VPN', desc: 'Office VPN', source: '10.77.0.5', ip: '192.168.60.0', prefix: 24, tunnel: true },
+    { name: 'OpenVPN', desc: 'TAP-Windows Adapter V9', source: '10.8.0.6', ip: '10.8.0.0', prefix: 24, tunnel: false },
+  ], starts = 0;
+  const state = vm.createContext({ scan: { pick: null }, page: 'scan', scanStart: () => starts++, net: async () => list });
+  vm.runInContext(section('function kind(a)', 'const kindIcon') + section('let vpns =', '// End of vpnRead'), state);
+  const read = () => vm.runInContext('vpnRead()', state), names = () => vm.runInContext('vpns.map(v => v.name).join()', state);
+  await read();
+  assert.equal(names(), 'Office VPN,OpenVPN', 'only VPNs, whether by type or by name');
+  state.scan.pick = { ip: '192.168.60.0', prefix: 24, vpn: '10.77.0.5' };
+  await read();
+  assert.equal(starts, 0, 'a VPN still up keeps its scan');
+  list = [];
+  await read();
+  assert.equal(state.scan.pick, null, 'the VPN is gone: back to the adapter\'s own range');
+  assert.equal(starts, 1);
+}
+
 async function checkPicker(dismiss) {
   const reads = [], actions = [], a = adapter('A');
   const state = vm.createContext({
@@ -94,6 +171,8 @@ async function checkPicker(dismiss) {
 async function main() {
   await checkPing();
   checkScan();
+  await checkScanVpn();
+  await checkVpnRanges();
   await checkPicker(state => { state.open = false; });
   await checkPicker(state => { state.adapters[0] = adapter('B'); });
   await checkPicker(state => { state.btn.isConnected = false; });
@@ -106,6 +185,6 @@ async function main() {
   });
   vm.runInContext(section('async function scanPorts(', 'const openDevice'), ports);
   await vm.runInContext('scanPorts(12, cell, "192.0.2.12")', ports);
-  console.log('Diagnostic state: Ping source and removal, Scan identity and prefix, stale pickers and port results passed');
+  console.log('Diagnostic state: Ping source and removal, Scan identity, prefix and VPN routes, stale pickers and port results passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

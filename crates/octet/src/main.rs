@@ -181,6 +181,18 @@ async fn scan_host(address: String, source: Option<String>, index: u32) -> Resul
     blocking(move || Ok(net::scan_host(ip, from, index))).await
 }
 
+/// Scan: the address the system itself would ask `address` from, so a range behind a VPN is asked through the VPN.
+#[tauri::command]
+fn route_source(address: String) -> Result<Option<Ipv4Addr>, String> {
+    Ok(net::route_source(address.parse().map_err(|_| "Not an IPv4 address".to_string())?))
+}
+
+/// Scan: the ranges connected adapters lead to; the view lists the ones behind a VPN.
+#[tauri::command]
+async fn vpn_ranges() -> Result<Vec<adapters::VpnRange>, String> {
+    blocking(|| Ok(adapters::vpn_ranges())).await
+}
+
 /// Speed test out through the adapter (`index`, its own `source` address); the view hears how it goes over `events`.
 /// Resolves when the test is over; a stopped one just ends.
 #[tauri::command]
@@ -484,7 +496,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            read_adapters, change, tray_update, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
+            read_adapters, change, tray_update, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Octet")
