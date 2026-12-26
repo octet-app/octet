@@ -15,6 +15,9 @@ function section(start, end) {
 const source = section('let adapterReadTail = null;', 'const change =')
   + section('const keys = ', 'const okMetric = ');
 
+// How a failed change is said; a declined permission prompt is a "no", not an error.
+const declining = section('const cancelled =', '// A change that needs admin rights');
+
 function harness() {
   const reads = [];
   const state = vm.createContext({
@@ -47,7 +50,7 @@ async function checkShareRecovery() {
     renderShare: noop, renderAdapter: noop, renderList: noop, shSay: noop, lock: noop,
     say: noop, setTimeout: noop, readMacShare: noop, reload: async () => {},
   });
-  vm.runInContext(section('const sharing =', '// The Share state') + section('function shareMode(a)', '// macOS gives')
+  vm.runInContext(declining + section('const sharing =', '// The Share state') + section('function shareMode(a)', '// macOS gives')
     + section('$("share-go").onclick =', '// A dial-up link'), ctx);
   const record = () => JSON.parse(store.get('octet-share') || 'null');
   storageAvailable = false;
@@ -79,34 +82,84 @@ async function checkShareRecovery() {
 }
 
 async function checkLeaseCycle() {
-  const calls = [], states = [], writes = [];
+  const calls = [], states = [], writes = [], sent = [];
   let timer;
   const state = vm.createContext({
     adapters: [{ id: 'A', index: 1, name: 'A' }], sel: 0, tauri: true, mac: false, draft: {},
-    change: ({ op }) => { calls.push(op); return new Promise(resolve => writes.push(resolve)); },
+    change: req => { calls.push(req.op); sent.push(req); return new Promise((resolve, reject) => writes.push(Object.assign(resolve, { reject }))); },
     reload: async () => { state.adapters = []; state.sel = -1; return false; },
     renderList() {}, renderAdapter() { state.draft = null; },
     setTimeout: callback => { timer = callback; }, clearTimeout() {}, lock: busy => states.push(busy),
     L: en => en, say: msg => calls.push(msg),
   });
-  vm.runInContext(section('async function leaseAction(act)', '// ---------- row buttons'), state);
+  vm.runInContext(declining + section('async function leaseAction(act)', '// ---------- row buttons'), state);
   const work = vm.runInContext('leaseAction("cycle")', state);
   timer();
   assert.deepEqual(states, [true]);
-  assert.deepEqual(calls, ['Renewing lease…', 'release', 'Still waiting for DHCP…']);
-  writes.shift()();
-  await new Promise(setImmediate);
-  assert.equal(calls.at(-1), 'renew');
-  assert.deepEqual(states, [true]);
+  assert.deepEqual(calls, ['Renewing lease…', 'renew', 'Still waiting for DHCP…']);
+  // One request, one permission prompt: a No between a release and its renew would leave the PC with no address.
+  assert.equal(sent[0].cycle, true);
   writes.shift()();
   await work;
+  assert.equal(sent.length, 1);
   assert.deepEqual(states, [true, false]);
   assert.equal(state.draft, null);
-  assert.equal(calls.at(-1), 'renew'); // no success message on the replacement view
+  assert.equal(calls.at(-1), 'Still waiting for DHCP…'); // no success message on the replacement view
+  state.adapters = [{ id: 'A', index: 1, name: 'A' }]; state.sel = 0;
+  const no = vm.runInContext('leaseAction("renew")', state);
+  writes.shift().reject('Cancelled: administrator permission was not given');
+  await no;
+  assert.equal(calls.at(-1), 'Permission declined, nothing changed');
+}
+
+// Windows reports a change while something else holds the page: the read waits its turn instead of being dropped.
+async function checkBlockedRefresh() {
+  let timer, reads = 0, dialog = true;
+  const heard = {}, noop = () => {}, button = { classList: { contains: () => false, add: noop, remove: noop } };
+  const ctx = vm.createContext({
+    $: () => button, document: { querySelector: () => dialog }, busyNow: true, adapters: [], sel: -1, draft: null,
+    tauri: { event: { listen: (name, f) => { heard[name] = f; } } }, addEventListener: noop, clearTimeout: () => { timer = null; },
+    setTimeout: (f, ms, ...args) => { timer = () => f(...args); }, reload: async () => { reads++; }, vpnRead: noop,
+    renderList: noop, renderAdapter: noop, iconNow: noop, say: noop, L: en => en,
+  });
+  vm.runInContext(section('let lastRead = Date.now()', 'const tools = $("tools");'), ctx);
+  const tick = () => { const f = timer; timer = null; f(); };
+  heard['net-changed']();
+  tick(); assert.equal(reads, 0); assert(timer, 'a change under a lock is read later');
+  ctx.busyNow = false;
+  tick(); assert.equal(reads, 0); assert(timer, 'and one under an open question');
+  dialog = null;
+  tick(); assert.equal(reads, 1); assert.equal(timer, null, 'read once, then quiet');
+  ctx.busyNow = true; button.onclick();
+  assert.equal(timer, null, 'a click on a busy page asks for nothing later');
+}
+
+// Feedback: what is typed while a message is on its way is the next message, not part of the one just sent.
+async function checkFeedback() {
+  const els = {}, el = id => els[id] ??= { dataset: {}, value: '', firstChild: {} };
+  let answer;
+  const ctx = vm.createContext({
+    $: el, tauri: true, L: en => en, roll() {}, popIcon() {},
+    document: { querySelector: () => ({ value: 'idea' }), querySelectorAll: () => [] },
+    invoke: () => new Promise((resolve, reject) => { answer = { resolve, reject }; }),
+  });
+  vm.runInContext(section('let fbState = "idle";', '$("s-mem-clear").onclick'), ctx);
+  const send = async (typed, end) => { const sent = el('fb-send').onclick(); if (typed) el('fb-text').value = typed; end(); await sent; };
+  el('fb-text').value = 'First message';
+  await send('', () => answer.reject('No connection'));
+  assert.equal(el('fb-text').value, 'First message', 'a failure keeps the text');
+  await send('', () => answer.resolve(7));
+  assert.equal(el('fb-text').value, '');
+  el('fb-text').value = 'Second message';
+  await send('Third message', () => answer.resolve(8));
+  assert.equal(el('fb-text').value, 'Third message');
+  assert.equal(vm.runInContext('fbState', ctx), 8);
 }
 
 async function main() {
   await checkShareRecovery();
+  await checkBlockedRefresh();
+  await checkFeedback();
   const queued = harness();
   queued.state.adapters.push(adapter('A'));
   const refresh = queued.reload(), readback = queued.reload();
@@ -198,7 +251,7 @@ async function main() {
   read.shift()([adapter('A', { dnsAuto: false, dns1: '127.0.2.2', dns2: '9.9.9.9' })]);
   assert.equal(await manual, true);
   assert.equal(state.draft.dnsAuto, false);
-  console.log('Adapter state: read ordering and recovery, selection, post-Apply edits, DNS, Share and DHCP passed');
+  console.log('Adapter state: read ordering and recovery, selection, post-Apply edits, DNS, Share, DHCP, blocked refresh and feedback passed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

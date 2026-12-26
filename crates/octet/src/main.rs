@@ -80,9 +80,13 @@ fn one_change<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     if CHANGING.swap(true, Ordering::SeqCst) {
         return Err("Another change is still running".into());
     }
-    let result = f();
-    CHANGING.store(false, Ordering::SeqCst);
-    result
+    // Freed on the way out however `f` ends: after a panic, every later change would be refused until a restart.
+    struct Free;
+    impl Drop for Free {
+        fn drop(&mut self) { CHANGING.store(false, Ordering::SeqCst); }
+    }
+    let _free = Free;
+    f()
 }
 
 #[tauri::command]
@@ -531,6 +535,13 @@ mod tests {
         }
         // What a failed folder lookup gives: nothing starts, not even a netsh.exe in the current folder.
         assert!(std::process::Command::new(std::path::Path::new(super::NO_FOLDER).join("netsh.exe")).spawn().is_err());
+    }
+
+    #[test]
+    fn a_change_that_panics_does_not_block_the_next() {
+        assert!(std::panic::catch_unwind(|| super::one_change::<()>(|| panic!("on purpose"))).is_err());
+        assert_eq!(super::one_change(|| super::one_change(|| Ok(1))), Err("Another change is still running".into()));
+        assert_eq!(super::one_change(|| Ok(2)), Ok(2));
     }
 
     #[test]

@@ -1596,7 +1596,7 @@ const demoInvoke = (cmd, a = {}) => new Promise((res, rej) => setTimeout(() => {
   if (cmd === "mndp") return res(adapters[sel]?.state === "up" ? [{ mac: "D0-EA-11-5E-FD-39", identity: "MikroTik", version: "7.16.2 (stable)", board: "RB5009UG+S+", address: "192.168.88.1", from: "192.168.88.1" }, { mac: "6C-3B-6B-D9-90-61", identity: "Office", version: "7.20.2 (stable)", board: "RB2011UiAS-2HnD", address: "10.0.0.1", from: "10.0.0.1" }] : []);
   if (cmd === "switch_port") return res({ proto: "lldp", switch: "10WIN", port: "ether5", model: "MikroTik RB5009UG+S+", vlan: 10, mgmt: "192.168.10.254", mac: "D0-EA-11-5E-FD-39" });
   if (cmd === "change") {
-    if (demo.outcome === "cancel") return rej("Cancelled");
+    if (demo.outcome === "cancel") return rej("Cancelled: administrator permission was not given");
     if (demo.outcome === "fail") return rej("The object already exists.");
     const r = a.request, x = r.op === "share" && r.on && adapters[sel];   // demo adapters carry no index
     if (x) x.cfg.address = r.scope;   // like Windows: sharing pins the adapter to its address
@@ -2179,7 +2179,10 @@ function ask(text, yes, ic = "", more = "", facts = []) {
 const discardOk = () => !changed().length ? Promise.resolve(true)
   : ask(L(`Discard changes to ${adapters[sel].name}?`, `ยกเลิกค่าที่แก้ของ ${adapters[sel].name}?`), L("Discard", "ทิ้ง"));
 // UAC (or the Mac password) said no. A function: L() picks the language when it is said.
-const declined = () => say(L("Permission declined, nothing changed", "ไม่ได้ให้สิทธิ์ Admin จึงยังไม่ได้เปลี่ยนอะไร"), "", "shield-slash");
+// Every failed change goes through failed(): Rust's message starts with "Cancelled" when it was only a no.
+const cancelled = e => /^Cancelled(?:$|:)/.test(String(e));
+const declined = () => L("Permission declined, nothing changed", "ไม่ได้ให้สิทธิ์ Admin จึงยังไม่ได้เปลี่ยนอะไร");
+const failed = (e, before = "") => cancelled(e) ? say(declined(), "", "shield-slash") : say(before + e, "bad");
 // A change that needs admin rights, outside Apply: wait for the prompt, read back what the system has (a failed one may
 // have done part), redraw, then say how it went.
 async function adminChange(req, ok) {
@@ -2188,9 +2191,7 @@ async function adminChange(req, ok) {
   try { await change(req); } catch (e) { err = e; }
   if (tauri) await reload().catch(() => {});
   lock(false); renderList(); renderAdapterFacts(); renderForm(true); if (page === "info") renderInfo();
-  if (!err) say(ok, "ok");
-  else if (err === "Cancelled") declined();
-  else say(String(err), "bad");
+  if (err) failed(err); else say(ok, "ok");
 }
 // While Windows is being changed, nothing else may touch the form or the list.
 let busyNow = false;
@@ -2271,7 +2272,7 @@ async function select(i) {
   i = adapters.findIndex(a => a.id === id);   // a refresh while the question was up may have reordered the list
   if (i < 0) return;
   // Only text moves: octets count to the new adapter's values, the header text rises in. The page itself stays.
-  sel = i; animateNext = true; renderList(); renderAdapter(true);
+  sel = i; shNote = ""; animateNext = true; renderList(); renderAdapter(true);   // Share's last error was the other adapter's
   if (!calm.matches) $("a-icon").animate([{ opacity: 0 }, { opacity: 0, offset: 0.45 }, { opacity: 1 }], { duration: 420, easing: "ease-out" });
 }
 
@@ -2361,8 +2362,8 @@ $("apply").onclick = async () => {
       lock(false); iconNow("apply", "shield-check");
       renderList();
       if (adapters[sel]?.id === a.id) { renderAdapterFacts(); renderForm(); } else renderAdapter();
-      if (err === "Cancelled") declined();
-      else { say((adapters[sel]?.id === a.id ? "" : a.name + ": ") + L("Not applied: ", "บันทึกไม่สำเร็จ: ") + err, "bad"); $("status").title = err; }
+      failed(err, (adapters[sel]?.id === a.id ? "" : a.name + ": ") + L("Not applied: ", "บันทึกไม่สำเร็จ: "));
+      if (!cancelled(err)) $("status").title = err;
       return;
     }
     iconNow("apply", "check");
@@ -2406,11 +2407,14 @@ $("apply").onclick = async () => {
   });
 };
 // Refresh: spinner and skeleton rows while reading, then rows arrive in order
-let lastRead = Date.now();
+let lastRead = Date.now(), again = 0;
 $("refresh").onclick = () => refresh(false);
 function refresh(quiet) {
   const btn = $("refresh");
-  if (btn.classList.contains("spin") || busyNow || (quiet && document.querySelector("dialog[open]"))) return;
+  if (btn.classList.contains("spin") || busyNow || (quiet && document.querySelector("dialog[open]"))) {
+    if (quiet) { clearTimeout(again); again = setTimeout(refresh, 1000, true); }   // the network did change: read once the page is free, or the list stays wrong
+    return;
+  }
   lastRead = Date.now();
   btn.classList.add("spin");
   if (!quiet) {
@@ -2510,7 +2514,7 @@ function shareSourceForStop(s) {
   // Older snapshots have the original interface index and name only.
   return adapters.find(x => s.pubId ? x.id === s.pubId : x.index === s.pub && x.name === s.from);
 }
-const shareUnchanged = e => /^(Sharing unchanged:|Cancelled(?:$|:)|Could not start the elevated helper|Could not prepare the change|Another change is still running)/.test(String(e));
+const shareUnchanged = e => cancelled(e) || /^(Sharing unchanged:|Could not start the elevated helper|Could not prepare the change|Another change is still running)/.test(String(e));
 // The Share state: "off", "other" (another adapter is shared), "on", or "gone" (stopped elsewhere). Windows: from
 // data only (ICS pins the shared adapter to the chosen address, so another address means it is off).
 // ponytail: guessed from the address there; read INetSharingManager instead if this ever guesses wrong.
@@ -2826,8 +2830,8 @@ $("share-go").onclick = async () => {
     say((s ? L("Sharing stopped · settings put back", "หยุดแชร์แล้ว · คืนค่าเดิมแล้ว") : L("Sharing on", "เริ่มแชร์แล้ว")), "ok");
   } catch (e) {
     if (tauri) await reload().catch(() => {});
-    const msg = String(e); shNote = msg; setTimeout(() => { if (shNote === msg) { shNote = ""; renderShare(); } }, 6000);   // the error stays readable a while
-    lock(false); renderAdapter(true); renderShare(); say(msg, "bad");
+    const msg = cancelled(e) ? declined() : String(e); shNote = msg; setTimeout(() => { if (shNote === msg) { shNote = ""; renderShare(); } }, 6000);   // the error stays readable a while
+    lock(false); renderAdapter(true); renderShare(); failed(e);
   }
 };
 
@@ -2843,13 +2847,10 @@ async function leaseAction(act) {
   if (tauri) {
     say(act === "release" ? L("Releasing…", "กำลัง Release…") : L("Renewing lease…", "กำลัง Renew…"));
     lock(true);
-    const req = op => change({ op, index: a.index, name: a.name });
     const pending = setTimeout(() => say(L("Still waiting for DHCP…", "กำลังรอ DHCP…")), 10000);
-    // A Mac asks for admin rights with each change: there, release and renew go as one.
-    const cycle = act === "cycle" && mac ? change({ op: "renew", index: a.index, name: a.name, cycle: true })
-      : act === "cycle" ? req("release").then(() => req("renew")) : req(act);
     let error;
-    try { await cycle; } catch (e) { error = String(e); }
+    // Release and renew go as one change: declining a second prompt would leave the adapter released, with no address.
+    try { await change({ op: act === "release" ? "release" : "renew", index: a.index, name: a.name, cycle: act === "cycle" }); } catch (e) { error = String(e); }
     clearTimeout(pending);
     try {
       const retained = await reload();
@@ -2857,7 +2858,7 @@ async function leaseAction(act) {
       if (retained && draft) { renderAdapterFacts(); renderForm(true); } else renderAdapter(true);
     } catch (e) { error ??= String(e); }
     finally { lock(false); }
-    if (error) say(error, "bad");
+    if (error) failed(error);
     else if (adapters[sel]?.id === a.id) say(act === "release" ? L("Lease released", "Release IP แล้ว")
       : L("Lease renewed", "ได้ IP ใหม่แล้ว") + (adapters[sel].dhcpServer ? " · " + adapters[sel].dhcpServer : ""), "ok");
     return;
@@ -3273,7 +3274,7 @@ document.querySelectorAll("input[name=admin]").forEach(x => x.onchange = async (
   } catch (e) {
     // UAC declined: keep things as they were.
     showAdmin(!on); invoke("set_always_admin", { on: !on }).catch(() => {});
-    if (e) say(String(e), "bad");
+    if (e) failed(e);
   }
 });
 // Settings sections slide the tab thumb and bring the new pane in.
@@ -3469,7 +3470,8 @@ $("fb-send").onclick = async () => {
   fbState = "sending"; $("fb-send").disabled = true; $("fb-say").textContent = L("Sending…", "กำลังส่ง…");
   try {
     fbState = tauri ? await invoke("send_feedback", { kind, text }) : await new Promise(r => setTimeout(() => r(42), 700));
-    $("fb-text").value = ""; fbIdle();
+    if ($("fb-text").value.trim() === text) $("fb-text").value = "";   // typed on meanwhile: that is the next message
+    fbIdle();
   } catch (e) { fbState = "idle"; fbIdle(); $("fb-say").className = "fb-say bad"; $("fb-say").textContent = String(e); }
 };
 fbIdle();

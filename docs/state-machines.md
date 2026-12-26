@@ -12,9 +12,9 @@ All source anchors in this table are in [ui/index.html](../ui/index.html). Searc
 | --- | --- | --- |
 | Bootstrap, `firstRead`, `pagesReady`, final `reload()` | Shell/loading → hydrated, empty or read error. Native window readiness follows a separate paint or fallback. | Cold start and failed first read both leave usable UI. Demo, embed and Tauri have different entry paths. |
 | Adapter selection and editing, `select`, `renderAdapter`, `changed` | Unselected → selected/clean → dirty/invalid → revert, confirmed switch, or apply | Bind drafts to adapter IDs. Preserve edits when a read returns after selection changes. Rebuild the draft if the selected adapter disappears. |
-| Adapter refresh, `reload`, `refresh`, `syncAdapterDraft` | Requested → queued if another read is active → reading → merged, selected adapter missing, or failed | Reads reconcile in request order. A post-write read takes its own snapshot. Untouched live fields follow the OS and manual changes stay in the draft. |
-| Apply and connectivity checks, Apply handler, `ask`, `lock` | Validate → conflict check/confirmation → permission/write → failure or readback → connectivity checks | Permission decline is distinct from partial write. A connectivity probe can fail after configuration succeeds. Keep late probe messages tied to user intent. |
-| DHCP lease, `leaseAction` | Idle → permission/work → still waiting after ten seconds → readback and completion or error | The waiting message keeps the operation pending. Keep the lock through readback. |
+| Adapter refresh, `reload`, `refresh`, `syncAdapterDraft` | Requested → queued if another read is active → reading → merged, selected adapter missing, or failed | Reads reconcile in request order. A post-write read takes its own snapshot. A network change reported while the page is locked, reading or asking is read a second later, not dropped. Untouched live fields follow the OS and manual changes stay in the draft. |
+| Apply and connectivity checks, Apply handler, `ask`, `lock` | Validate → conflict check/confirmation → permission/write → failure or readback → connectivity checks | Permission decline is distinct from partial write: `failed()` is the only place that tells them apart. A connectivity probe can fail after configuration succeeds. Keep late probe messages tied to user intent. |
+| DHCP lease, `leaseAction` | Idle → permission/work → still waiting after ten seconds → readback and completion or error | Release and renew is one request with one permission prompt, so a decline cannot leave the adapter released. The waiting message keeps the operation pending. Keep the lock through readback. |
 | Share configuration, `sharing`, `shareMode`, Share handler | Off/other → starting → on → stopping → off; OS changes can produce `gone` | Persisted restore settings and observed OS sharing are separate. Failed Start/Stop, crash/reopen and cross-platform partial outcomes need fixtures before changing recovery. |
 | Share discovery, `shareLook`, `shBusy`, `shTick` | Inactive → inspect neighbours/MNDP → optional sweep → refresh device list | Tie async results to the adapter and sharing session. Opening the tab can initiate discovery and trigger a system permission prompt. |
 | Profiles, `profiles`, `profileSave`, `pfPick` | Browse → fill draft, name/save, or delete | Picking a profile changes the draft; Apply is still the privileged boundary. |
@@ -27,7 +27,7 @@ All source anchors in this table are in [ui/index.html](../ui/index.html). Searc
 | Theme and language, preference radio handlers and `crossfade` | Restore choice → select preference → re-render derived labels and theme | Language changes keep the current draft. System theme is derived. |
 | Administrator launch preference, `showAdmin`, `restart_as_admin` | Ask/always → persist → already elevated, confirm/relaunch, or revert on cancellation/error | Startup consumes the saved preference. Confirmation covers unsaved adapter edits. |
 | Updates, `upd`, `advanceUpdate`, `updApi` | Idle/latest/failed → checking → latest or new → getting → ready → restarting → process exit or restart-failed → retry restart | Settings, auto-update and the tray use one handler. Tray actions carry the intended operation. Signature verification remains in Rust. |
-| Feedback, `fbState` | Idle/composing → sending → receipt/error → retry or dismiss | Retain input on failure. Never use a live submission to test the UI. |
+| Feedback, `fbState` | Idle/composing → sending → receipt/error → retry or dismiss | Retain input on failure, and text typed while sending: it is the next message. Never use a live submission to test the UI. |
 | Ping, `probeBuild`, `probeTick`, `wakeProbe` | Pick adapter and targets → sample → pause on visibility/tray → wake → reset | Results belong to adapter, target and port. Pause/wake owns the sampling loop and graph time. |
 | Speed, `speedStart`, `speedEnd`, open/close | Idle → running with download/upload phases → done/error/stopped → idle | Run token rejects old results; overlay and graph are separate from native cancellation. |
 | Scan, `scanStart`, `scanState` | Choose address/range → prime gateway/history → sweep → reveal queued results → done | Generation rejects stale workers. Leaving the tab closes the menu; the current sweep can still finish. |
@@ -42,7 +42,7 @@ All source anchors in this table are in [ui/index.html](../ui/index.html). Searc
 | Startup and handoff, [main.rs](../crates/octet/src/main.rs), [menubar.rs](../crates/octet/src/menubar.rs) | GUI/elevated/MCP dispatch → single instance → window ready/fallback → tray/background or exit; restart waits on prior process | Handle restart from update and administrator modes. Tray refresh has its own handoff. |
 | Adapter watches, [net.rs](../crates/octet/src/net.rs), [mac.rs](../crates/octet/src/mac.rs), `refresh` | OS event → debounce/coalescing → reload | Notification bursts must not steal focus or erase a draft. |
 | Native request and handoff for DHCP, [change.rs](../crates/octet/src/change.rs), [net.rs](../crates/octet/src/net.rs), [mac.rs](../crates/octet/src/mac.rs) | Release, renew, or release → renew → success, partial failure, or error | UI waits for the actual operation, then reads the OS state. |
-| Mutation admission and execution, `one_change`, [change.rs](../crates/octet/src/change.rs) | Idle/busy → validation → direct run or elevation → child validation → ordered commands → result and cleanup | GUI and macOS tray share admission. A later failure may follow earlier writes. Keep validation at both entry points. |
+| Mutation admission and execution, `one_change`, [change.rs](../crates/octet/src/change.rs) | Idle/busy → validation → direct run or elevation → child validation → ordered commands → result and cleanup | GUI and macOS tray share admission, freed however the change ends, a panic included. A later failure may follow earlier writes. Keep validation at both entry points. |
 | Windows addresses, routes and metrics, [win.rs](../crates/octet/src/win.rs) | Read current configuration → change IP mode and active/persistent entries → complete or partial failure | Store semantics, DHCP coexistence and gateway order need real-platform tests. |
 | Sharing backends, [ics.rs](../crates/octet/src/ics.rs), [mac.rs](../crates/octet/src/mac.rs) | Validate/prepare → enable or disable roles/services → compensate or restore where available → return | Windows COM roles and macOS preferences can fail partway. UI persistence is a separate layer. |
 | Upgrade, [update.rs](../crates/octet/src/update.rs) and restart in `main.rs` | Check newer version → fetch/verify → stage → replace or attempt rollback → restart and cleanup | Invalid signature, interrupted replacement and duplicate restart need distinct tests. |
@@ -59,6 +59,19 @@ Run `node scripts/check-adapter-state.cjs` from the repository root. It exercise
 The same check covers a delayed post-Apply read on A while the user selects B and edits it. The caller uses the selection retained by the completed read when deciding whether to rebuild the form. Rebuilding B from an older selection decision would discard B's unsaved changes.
 
 `reload()` also orders overlapping requests. A refresh and a later post-write read each take their own snapshot. A failed request releases the next turn. The queue owns adapter reads only. Ping, Scan, Speed and native writes keep their own lifecycles.
+
+## Words shared by Rust and the page
+
+Some states cross the boundary as plain text, so nothing but a check notices when one side is renamed:
+
+| Text | Said by | Read by |
+| --- | --- | --- |
+| `Cancelled: …` | `run_as_admin`, `mac::sudo` | `cancelled()`, `menubar::change` |
+| Errors that mean nothing was touched | `elevate`, `ics.rs`, `one_change` | `shareUnchanged()`, which then forgets the restore record |
+| Command names, `op` of a change | the page | `generate_handler!`, `change::Request` |
+| Update states, tray actions, DNS presets | the page and `menubar.rs` | each other |
+
+Run `node scripts/check-contracts.cjs` after changing any of them. The demo must use the same words as the app, or it shows a state the app never reaches.
 
 ## Update restart ownership
 
