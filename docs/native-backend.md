@@ -14,3 +14,21 @@ The elevated copy runs these in-process (`crates/octet/src/win.rs`, `ics.rs`, `n
 Still netsh: **DHCP/static coexistence** only. No documented public API found yet (not in `MSFT_NetIPInterface`).
 
 Checked live on the Npcap loopback adapter (2026-11-10), each step in both stores: static address + gateway + DNS (~350 ms), Advanced add and remove (~100 ms), back to DHCP with an extra address and coexistence on (~420 ms), last extra removed with coexistence off, metric manual and automatic surviving a disable/enable, enable/disable. Internet Sharing not yet checked (needs a real Ethernet adapter).
+
+## To check by hand: back to DHCP with the cable out
+
+Not checked yet; it needs a real Ethernet adapter and a network with DHCP. Simple IP Config fails here ([its issue 60](https://github.com/KurtisLiggett/Simple-IP-Config/issues/60)): it reports that Windows, given a static address while the cable is out, sets `DisableDhcpOnConnect` on the interface and then ignores the switch back to DHCP. Microsoft documents no such value, so treat the name as a lead, not a fact. Octet takes another way when the cable is out (`set_address` in [win.rs](../crates/octet/src/win.rs), WMI code 84), and does not touch that value.
+
+1. Use an adapter that is not your only way online. Note its settings.
+2. Pull the cable. In Octet set it to Manual, for example `192.168.77.10/24`, and Apply.
+3. Still unplugged, set IP and DNS to Automatic and Apply.
+4. Read the interface. This changes nothing:
+
+   ```powershell
+   $g = (Get-NetAdapter -Name "Ethernet").InterfaceGuid; Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$g" | Select-Object EnableDHCP, DisableDhcpOnConnect, IPAddress
+   ```
+
+5. Plug the cable in and wait 15 seconds. **Pass:** the adapter gets an address from DHCP, `EnableDHCP` is 1 and `192.168.77.10` is gone.
+6. Do steps 2 to 5 again, with a restart before step 5.
+
+If it fails, keep the output of step 4 from before and after plugging in.

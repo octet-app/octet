@@ -156,10 +156,48 @@ async function checkFeedback() {
   assert.equal(vm.runInContext('fbState', ctx), 8);
 }
 
+// Apply with an address another adapter of this PC has (a cable that is out answers no ARP).
+async function checkOwnAddress() {
+  const btn = { classList: { add() {} } }, asked = [], writes = [], flags = [];
+  const lan = { id: 'lan', index: 1, name: 'Ethernet', mac: 'AA', state: 'up', cfg: { address: '10.0.0.5', gateway: '' } };
+  const usb = { id: 'usb', index: 2, name: 'USB LAN', mac: 'BB', state: 'down', cfg: { address: '10.0.0.9' }, extraIps: ['10.0.0.10'] };
+  let yes = false, arp = null;
+  const noop = () => {};
+  const ctx = vm.createContext({
+    structuredClone, adapters: [lan, usb], sel: 0, busyNow: false, applies: 0, draft: null, fields: { address: {} }, PROXY_PORTS: [],
+    $: () => btn, L: en => en, validIp: ip => !!ip, changed: () => ['address'], rowsOf: () => [], precheck: () => null, cfgOf: a => a.cfg,
+    clearMsgs: noop, lock: noop, say: noop, iconNow: noop, setTimeout: noop, maker: async () => null,
+    net: async cmd => cmd === 'who_has' ? arp : null,
+    ask: async (title, ok, icon, more, facts) => { asked.push(JSON.stringify([title, more, facts])); return yes; },
+    flag: (field, text) => flags.push(text), change: req => { writes.push(req); return new Promise(noop); },
+  });
+  vm.runInContext(section('const ownsIp =', '\n') + '\n' + section('$("apply").onclick =', '// Refresh: spinner and skeleton rows'), ctx);
+  const apply = address => { asked.length = flags.length = writes.length = 0; ctx.draft = { ipAuto: false, address }; return btn.onclick(); };
+  for (const ip of ['10.0.0.9', '10.0.0.10']) {
+    await apply(ip);
+    assert.equal(asked.length, 1, `${ip} is on another adapter of this PC: ask first`);
+    assert.match(asked[0], /USB LAN/);
+    assert.match(flags[0], /USB LAN/);
+    assert.equal(writes.length, 0, 'a "no" writes nothing');
+  }
+  yes = true; arp = 'BB';
+  await apply('10.0.0.9');
+  assert.equal(asked.length, 1, "this PC's own ARP answer is not another device");
+  assert.equal(writes.length, 1);
+  arp = 'CC';
+  await apply('10.0.0.9');
+  assert.equal(asked.length, 2, 'a device on the network is still asked about');
+  arp = null;
+  await apply('10.0.0.77');
+  assert.equal(asked.length, 0, 'a free address asks nothing');
+  assert.equal(writes.length, 1);
+}
+
 async function main() {
   await checkShareRecovery();
   await checkBlockedRefresh();
   await checkFeedback();
+  await checkOwnAddress();
   const queued = harness();
   queued.state.adapters.push(adapter('A'));
   const refresh = queued.reload(), readback = queued.reload();
@@ -251,7 +289,7 @@ async function main() {
   read.shift()([adapter('A', { dnsAuto: false, dns1: '127.0.2.2', dns2: '9.9.9.9' })]);
   assert.equal(await manual, true);
   assert.equal(state.draft.dnsAuto, false);
-  console.log('Adapter state: read ordering and recovery, selection, post-Apply edits, DNS, Share, DHCP, blocked refresh and feedback passed');
+  console.log('Adapter state: read ordering and recovery, selection, post-Apply edits, DNS, Share, DHCP, own addresses, blocked refresh and feedback passed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
