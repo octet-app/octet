@@ -15,6 +15,7 @@ Get `Octet.exe` from [Releases](https://github.com/octet-app/octet/releases/late
   ```
 
 - **Tray:** right-click the icon, pick an adapter, then *Automatic (DHCP)* or one of your profiles. It goes on as with Apply: the same address check and permission prompt. The window opens only when there is something to ask or something went wrong.
+- **Desktop shortcut:** in the profile list, the screen icon on a row makes a shortcut to that profile on the adapter you are looking at. Opening it does the same as the tray. If Octet is already running as administrator, it only fills in the form and leaves *Apply* to you, because no permission prompt would come up.
 
 ## macOS
 

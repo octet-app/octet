@@ -73,6 +73,11 @@ const cfg = { ipAuto: false, address: '10.0.0.5', subnet: '255.255.255.0', gatew
   assert.deepEqual(p.read('{"profiles":[null,5,{"name":"x"},{"name":"y","cfg":{"ipAuto":false,"address":{},"extra":"no"}}]}'), { added: 0, same: 0, bad: ['?', '?', 'x', 'y'] });
   assert.equal(p.names(), 'Office');
 }
+{ // A name is one line: it goes on a menu, a file and a command line
+  const p = page();
+  p.read('{"profiles":[{"name":"a\\n\\u0000b","cfg":{"ipAuto":true,"dnsAuto":true}}]}');
+  assert.equal(p.names(), 'a b');
+}
 { // Bytes: UTF-8 with a BOM, UTF-16 and the Windows code page old INI files use
   const p = page();
   assert.equal(p.text([0xEF, 0xBB, 0xBF, 0x41]), 'A');
@@ -112,6 +117,20 @@ async function checkTray() {
   assert.equal(await pick('wifi', 'Office'), false);
   assert.deepEqual(sent, [], 'already so: nothing to do');
 
+  // From a desktop shortcut: the same, but an Octet that is already administrator only fills the form.
+  let left = ['lan', 'Office', false];
+  ctx.invoke = async cmd => { calls.push(cmd); if (cmd === 'launch_pick') { const x = left; left = null; return x; } };
+  const launch = async () => { sent.length = said.length = calls.length = 0; edits = []; await ctx.pfLaunch(); return calls.includes('show_window'); };
+  assert.equal(await launch(), false);
+  assert.deepEqual(sent, ['lan']);
+  assert.equal(await launch(), false, 'a pick is taken once');
+  assert.deepEqual(sent, []);
+  left = ['lan', 'Office', true];
+  assert.equal(await launch(), true, 'already administrator: nobody would be asked, so the window is');
+  assert.deepEqual(sent, [], 'and nothing is applied');
+  assert.deepEqual(edits, ['address'], 'the form is filled');
+  edits = [];
+
   const refused = async (id, name, why) => { assert.equal(await pick(id, name), true, why); assert.deepEqual(sent, [], why); };
   await refused('gone', 'Office', 'an adapter that is not there');
   await refused('off', 'Office', 'a disabled adapter');
@@ -135,5 +154,5 @@ async function checkTray() {
   assert.equal(ctx.draft.address, '1.2.3.4', 'typed in the window: kept');
 }
 
-checkTray().then(() => console.log('Profiles: export, import, Simple IP Config, name clashes, bad files and encodings, and picks from the tray passed'))
+checkTray().then(() => console.log('Profiles: export, import, Simple IP Config, name clashes, bad files and encodings, and picks from the tray and shortcuts passed'))
   .catch(e => { console.error(e); process.exitCode = 1; });
