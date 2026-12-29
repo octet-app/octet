@@ -43,6 +43,7 @@ jobs:
       - run: node scripts/check-adapter-state.cjs
       - run: node scripts/check-contracts.cjs
       - run: node scripts/check-diagnostics.cjs
+      - run: node scripts/check-profiles.cjs
       - run: node scripts/check-update-state.cjs
       # Compiled dependencies kept between runs (keyed on Cargo.lock): the slow part of every release.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3, pinned: a third-party action in the job whose build gets signed

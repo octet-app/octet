@@ -217,6 +217,12 @@
 .ph.ph-eye-slash:before {
   content: "\e224";
 }
+.ph.ph-file:before {
+  content: "\e230";
+}
+.ph.ph-files:before {
+  content: "\e710";
+}
 .ph.ph-flag:before {
   content: "\e244";
 }
@@ -231,9 +237,6 @@
 }
 .ph.ph-ghost:before {
   content: "\e62a";
-}
-.ph.ph-github-logo:before {
-  content: "\e576";
 }
 .ph.ph-globe:before {
   content: "\e288";
