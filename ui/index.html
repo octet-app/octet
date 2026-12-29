@@ -1643,6 +1643,7 @@ async function reload() {
   }
 }
 const change = request => net("change", { request });
+let unseen = false, trayTold = "";   // profiles picked outside the window: see pfApply, trayTell
 let sel = 0, draft = null, applies = 0, lang = pref("octet-lang") || (navigator.language.startsWith("th") ? "th" : "en");
 
 const T = {
@@ -1974,6 +1975,7 @@ function cfgOf(a) {
 const okMetric = v => v === "" || (/^\d{1,4}$/.test(v) && +v >= 1);
 
 function say(text, kind = "", ic = "", quiet = false) {
+  if (kind === "bad" && unseen) bringUp(); else if (kind === "ok") unseen = false;
   const st = $("status");
   const fresh = st.textContent !== text;
   // The same line again (a key typed while a field is still wrong): left as it is, so a screen reader doesn't repeat it.
@@ -2166,6 +2168,7 @@ function centre(d) {
   d.style.left = `${w.left + (w.width - d.offsetWidth) / 2}px`; d.style.top = `${w.top + (w.height - d.offsetHeight) / 2}px`;
 }
 function ask(text, yes, ic = "", more = "", facts = []) {
+  if (unseen) bringUp();
   const d = $("ask"), m = $("ask-more"), f = $("ask-facts");
   $("ask-ic").hidden = !ic; $("ask-ic").firstElementChild.className = "ph ph-" + ic;
   $("ask-text").textContent = text;
@@ -2188,7 +2191,7 @@ const discardOk = () => !changed().length ? Promise.resolve(true)
 // Every failed change goes through failed(): Rust's message starts with "Cancelled" when it was only a no.
 const cancelled = e => /^Cancelled(?:$|:)/.test(String(e));
 const declined = () => L("Permission declined, nothing changed", "ไม่ได้ให้สิทธิ์ Admin จึงยังไม่ได้เปลี่ยนอะไร");
-const failed = (e, before = "") => cancelled(e) ? say(declined(), "", "shield-slash") : say(before + e, "bad");
+const failed = (e, before = "") => cancelled(e) ? (unseen && pfDrop(), say(declined(), "", "shield-slash")) : say(before + e, "bad");
 // A change that needs admin rights, outside Apply: wait for the prompt, read back what the system has (a failed one may
 // have done part), redraw, then say how it went.
 async function adminChange(req, ok) {
@@ -3042,6 +3045,7 @@ function pfDraw() {
   n.classList.toggle("custom", !name);
   if (n.dataset.name !== shown) { n.dataset.name ? roll(n, shown) : (n.textContent = shown); n.dataset.name = shown; }   // the roll leaves ghosts in the text for a moment
   $("pf-save").disabled = !!name || busyNow;
+  trayTell();
 }
 function pfClose() { $("pf-list").hidden = true; $("pf-sel").setAttribute("aria-expanded", false); }
 function pfOpen() {
@@ -3090,6 +3094,42 @@ async function pfExport() {
   } catch (e) { say(L("Could not save the file: ", "บันทึกไฟล์ไม่ได้: ") + e, "bad", "warning"); }
 }
 function pfPick(p) { draft = profileFill(structuredClone(draft), p); renderForm(true); }
+// ---- Profiles from outside the window: the tray (Windows) ----
+// Picked there, a profile goes through the form and Apply like any other. The window comes up only to ask something or to
+// say what went wrong: `unseen` is on from the pick until it ends (say, ask and failed read it).
+function bringUp() {
+  unseen = false;
+  if (page !== "ip") showPage("ip");   // where the question, the fields and the answer are
+  if (settingsOpen()) closeSettings();
+  if (speedOpen()) closeSpeed();
+  if (tauri) invoke("show_window").catch(() => {});
+}
+function pfTakes(a) { return !hidden.has(a.id) && a.state !== "disabled" && !a.ppp; }
+async function pfApply(id, name) {   // name "": Automatic (DHCP)
+  const no = text => { bringUp(); say(text, "bad", "warning"); };
+  const i = adapters.findIndex(a => String(a.id) === id && pfTakes(a)), p = name ? profiles().find(x => x.name === name) : { cfg: { ipAuto: true, dnsAuto: true } };
+  if (busyNow || document.querySelector("dialog[open]")) return bringUp();   // something is already asked or under way: that first
+  if (i < 0) return no(L("That adapter is not available now", "ตอนนี้ใช้อะแดปเตอร์นั้นไม่ได้"));
+  if (!p) return no(L(`No profile named ${name}`, `ไม่มีโปรไฟล์ชื่อ ${name}`));
+  if (changed().length) return no(L("Apply or revert your changes first", "บันทึกหรือย้อนกลับค่าที่แก้ไว้ก่อน"));
+  if (page !== "ip") showPage("ip");
+  if (i !== sel) await select(i);
+  pfPick(p);
+  if (problems().length) return bringUp();   // the form marks them
+  if (!changed().length) return;
+  unseen = true; $("apply").onclick();
+}
+// The prompt was declined: the picked values leave the form, or the next pick would find them as edits to apply first.
+function pfDrop() { unseen = false; draft = structuredClone(cfgOf(adapters[sel])); renderForm(true); }
+// What the tray menu offers: each Ethernet and Wi-Fi adapter, named, with the profile it has.
+function trayTell() {
+  if (!tauri || mac) return;
+  const now = c => c.ipAuto && c.dnsAuto ? "" : pfMatch(c) || null;
+  const menu = { profiles: profiles().map(p => p.name), adapters: adapters.filter(a => pfTakes(a) && ["ethernet", "wifi"].includes(kind(a))).map(a => ({ id: String(a.id), name: a.name, now: now(cfgOf(a)) })) };
+  const key = JSON.stringify(menu); if (key === trayTold) return;
+  trayTold = key; invoke("tray_profiles", menu).catch(() => { trayTold = ""; });
+}
+// ---- end of profiles from outside ----
 $("pf-sel").onclick = e => { e.stopPropagation(); if (busyNow || $("pf-sel").querySelector("input")) return; $("pf-list").hidden ? pfOpen() : pfClose(); };
 $("pf-list").addEventListener("keydown", e => {
   const picks = [...$("pf-list").querySelectorAll(".pick")], i = picks.indexOf(document.activeElement);
@@ -3440,6 +3480,7 @@ tauri?.event.listen("tray", e => {
   else if (a === "update-download" && upd.s === "new") advanceUpdate();
   else if (a === "update-restart" && ["ready", "restart-failed"].includes(upd.s)) advanceUpdate();
   else if (a === "share-stopped") { forget("octet-share"); shDevs = []; shMndp = []; renderShare(); say(L("Sharing stopped", "หยุดแชร์แล้ว"), "ok"); }
+  else if (a?.profile) pfApply(...a.profile);
   else if (a?.error) say(String(a.error), "bad");
 });
 $("s-upd-go").onclick = advanceUpdate;

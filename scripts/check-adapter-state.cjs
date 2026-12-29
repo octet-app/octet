@@ -16,7 +16,7 @@ const source = section('let adapterReadTail = null;', 'const change =')
   + section('const keys = ', 'const okMetric = ');
 
 // How a failed change is said; a declined permission prompt is a "no", not an error.
-const declining = section('const cancelled =', '// A change that needs admin rights');
+const declining = 'let unseen = false;\n' + section('const cancelled =', '// A change that needs admin rights');
 
 function harness() {
   const reads = [];

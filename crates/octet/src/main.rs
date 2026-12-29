@@ -7,6 +7,8 @@ mod ics;
 mod lldp;
 mod mcp;
 #[cfg(windows)]
+mod tray;
+#[cfg(windows)]
 mod win;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -101,6 +103,22 @@ fn tray_update(app: tauri::AppHandle, state: String, version: String) {
     menubar::set_update(&app, state, version);
     #[cfg(not(target_os = "macos"))]
     let _ = (app, state, version);
+}
+
+/// The adapters and profiles for the tray menu (Windows; the macOS menu bar has none yet, and its page sends none).
+#[cfg(not(windows))]
+#[tauri::command]
+fn tray_profiles() {}
+#[cfg(windows)]
+#[tauri::command]
+fn tray_profiles(app: tauri::AppHandle, adapters: Vec<tray::Card>, profiles: Vec<String>) -> Result<(), String> {
+    tray::set(&app, &adapters, &profiles).map_err(|e| e.to_string())
+}
+
+/// The page has something to ask or to say about a profile picked while the window was away.
+#[tauri::command]
+fn show_window(app: tauri::AppHandle) {
+    bring(&app);
 }
 
 #[tauri::command]
@@ -467,8 +485,6 @@ fn main() {
             // Windows: no system title bar (the page draws its own X and drag strip), and X hides to the tray.
             #[cfg(windows)]
             {
-                use tauri::menu::{Menu, MenuItem};
-                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.set_decorations(false);
                     // No shadow: with one, Windows keeps a 1 px frame that it paints in the accent colour.
@@ -480,22 +496,7 @@ fn main() {
                         unsafe { DwmSetWindowAttribute(hwnd.0 as _, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const round).cast(), 4) };
                     }
                 }
-                let open = MenuItem::with_id(app, "open", "Open Octet", true, None::<&str>)?;
-                let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-                TrayIconBuilder::with_id("main")
-                    .icon(app.default_window_icon().cloned().ok_or("no icon")?)
-                    .tooltip("Octet")
-                    .menu(&Menu::with_items(app, &[&open, &quit])?)
-                    .show_menu_on_left_click(false)
-                    .on_menu_event(move |app, e| match e.id.as_ref() {
-                        "open" => bring(app),
-                        "quit" => app.exit(0),
-                        _ => {}
-                    })
-                    .on_tray_icon_event(move |tray, e| {
-                        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { bring(tray.app_handle()); }
-                    })
-                    .build(app)?;
+                tray::install(app.handle())?;
             }
             // macOS: the same in the menu bar, with the quick changes in its menu (see menubar.rs).
             #[cfg(target_os = "macos")]
@@ -521,7 +522,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            read_adapters, change, tray_update, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
+            read_adapters, change, tray_update, tray_profiles, show_window, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Octet")
