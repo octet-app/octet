@@ -2324,9 +2324,17 @@ $("apply").onclick = async () => {
   const pre = precheck(sent);
   if (pre) { replay(fields[pre[0]].box, "shake"); flag(pre[0], pre[1]); return; }
   if (!sent.ipAuto && sent.address !== a.cfg.address) {
+    // Another adapter of this PC first: with its cable out it answers no ARP, so the network can't tell.
+    const mine = adapters.find(x => x.id !== a.id && ownsIp(x, sent.address));
+    if (mine && !await ask(L("Another adapter here has this address", "อะแดปเตอร์อื่นในเครื่องนี้มี IP นี้แล้ว"), L("Apply anyway", "บันทึกต่อ"), "warning",
+        L("With both connected, this PC can't tell which one to use.", "ถ้าต่อพร้อมกัน เครื่องจะไม่รู้ว่าต้องใช้ตัวไหน"),
+        [["IP", sent.address], [L("Adapter", "อะแดปเตอร์"), mine.name]])) {
+      flag("address", L(`Not applied · ${mine.name} has ${sent.address}`, `ยังไม่ได้บันทึก · ${mine.name} มี ${sent.address} แล้ว`)); return;
+    }
     // Someone else may already have this address: ask the network before Windows.
     lock(true); say(L("Checking address…", "กำลังเช็ก IP ซ้ำ…"));
     let owner = await net("who_has", { address: sent.address }).catch(() => null), behind = false;
+    if (owner && owner === mine?.mac) owner = null;   // this PC answered for itself: asked about above
     // Proxy ARP: the router answers for every address with its own MAC. Then only a ping or an open port means someone is there.
     const gwNow = a.cfg.gateway;
     if (owner && validIp(gwNow || "") && sent.address !== gwNow && owner === await net("who_has", { address: gwNow }).catch(() => null)) {
@@ -5255,6 +5263,7 @@ const scenarios = {
     samegw: ["Address equals gateway", () => edit({ address: "10.0.0.1" }, true)],
     outside: ["Gateway outside the subnet", () => edit({ gateway: "192.168.1.1" }, true)],
     conflict: ["Address already in use", () => edit({ address: "10.0.1.50" }, true)],
+    ownip: ["Address on another adapter here", () => edit({ address: "192.168.50.20", subnet: "255.255.255.0", gateway: "192.168.50.254" }, true)],
     discard: ["Discard changes?", async () => { await edit({ address: "10.0.1.60" }); select(4); }],
   },
   "After Apply": {
