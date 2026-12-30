@@ -3136,6 +3136,7 @@ function bringUp() {
 }
 function pfTakes(a) { return !hidden.has(a.id) && a.state !== "disabled" && !a.ppp; }
 async function pfApply(id, name, fill = false) {   // name "": Automatic (DHCP); fill: stop before Apply
+  trayTold = ""; trayTell();   // Windows has turned the picked item's tick over by itself: the menu is drawn as things are
   const no = text => { bringUp(); say(text, "bad", "warning"); };
   const i = adapters.findIndex(a => String(a.id) === id && pfTakes(a)), p = name ? profiles().find(x => x.name === name) : { cfg: { ipAuto: true, dnsAuto: true } };
   if (busyNow || document.querySelector("dialog[open]")) return bringUp();   // something is already asked or under way: that first

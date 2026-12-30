@@ -109,6 +109,8 @@ async function checkTray() {
     'only cards that can take one, each with what it has now');
   calls.length = 0; ctx.trayTell();
   assert.equal(calls.length, 0, 'the same menu is not built twice');
+  await ctx.pfApply('wifi', 'Office');
+  assert.deepEqual(calls, ['tray_profiles'], 'but after a pick it is: Windows turns the tick of the picked item by itself');
 
   assert.equal(await pick('lan', 'Office'), false, 'no window for a plain change');
   assert.deepEqual(sent, ['lan']);

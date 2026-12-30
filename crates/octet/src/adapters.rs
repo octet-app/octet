@@ -397,6 +397,16 @@ mod native {
         };
         (ok == 0).then_some(d)
     }
+    /// A list Windows keeps under the adapter's Tcpip key, without the zeros that stand for "none".
+    fn reg_list(key: &str, value: &str) -> Vec<String> {
+        reg_text(key, value).map(|t| t.split([',', ' ']).filter(|x| !x.is_empty() && *x != "0.0.0.0").map(String::from).collect()).unwrap_or_default()
+    }
+    /// Whether the adapter is set to DHCP. A fixed address given while the cable is out waits for the connection: until
+    /// then Windows says DHCP, and only `DisableDhcpOnConnect` (`waits`) beside the saved address tells. Undocumented:
+    /// see docs/native-backend.md.
+    pub(super) fn on_dhcp(says: bool, waits: Option<u32>, saved: &[String]) -> bool {
+        says && (waits != Some(1) || saved.is_empty())
+    }
     fn subkeys(key: &str) -> Vec<String> {
         let k = wide(key);
         let mut h: HKEY = std::ptr::null_mut();
@@ -901,6 +911,14 @@ mod native {
                         let s = |v| reg_dword(&tcp, v).map_or(0, |t| u64::from(t) * 1000);
                         (raw.lease_got, raw.lease_ends) = (s("LeaseObtainedTime"), s("LeaseTerminatesTime"));
                     }
+                    if raw.dhcp && raw.status != "Up" && !on_dhcp(true, reg_dword(&tcp, "DisableDhcpOnConnect"), &reg_list(&tcp, "IPAddress")) {
+                        raw.dhcp = false;
+                        // The saved ones only: Windows lists a 169.254 address of its own beside them.
+                        (raw.ip, raw.subnet) = (reg_list(&tcp, "IPAddress"), reg_list(&tcp, "SubnetMask"));
+                        if raw.gateway.is_empty() {
+                            raw.gateway = reg_list(&tcp, "DefaultGateway");
+                        }
+                    }
                     // Not connected and on DHCP: no lease, so any 169.254 address is leftover noise.
                     if raw.status != "Up" && raw.dhcp {
                         (raw.ip, raw.subnet, raw.gateway) = Default::default();
@@ -926,8 +944,8 @@ mod native {
                     // Windows reports nothing live for a disabled adapter, so its settings come from the registry,
                     // where they wait for it to come back. Left blank, the form would show a static adapter as
                     // empty, and an Apply from it would wipe what's there.
-                    let dhcp = reg_dword(&tcp, "EnableDHCP").is_none_or(|d| d != 0);
-                    let list = |v| reg_text(&tcp, v).map(|t| t.split([',', ' ']).filter(|x| !x.is_empty() && *x != "0.0.0.0").map(String::from).collect::<Vec<_>>()).unwrap_or_default();
+                    let list = |v| reg_list(&tcp, v);
+                    let dhcp = on_dhcp(reg_dword(&tcp, "EnableDHCP").is_none_or(|d| d != 0), reg_dword(&tcp, "DisableDhcpOnConnect"), &list("IPAddress"));
                     let (ip, subnet, gateway) = if dhcp { Default::default() } else { (list("IPAddress"), list("SubnetMask"), list("DefaultGateway")) };
                     let (ip, subnet): (Vec<_>, Vec<_>) = ip.into_iter().zip(subnet).unzip();   // read as pairs
                     out.push(Raw {
@@ -1039,6 +1057,16 @@ mod tests {
         assert_eq!((raw.ip, raw.subnet), (s(&["10.0.0.5", "10.0.0.6"]), s(&["255.255.255.0", "255.255.0.0"])));
         let a = &shape(vec![Raw { ip: s(&["10.0.0.5", "10.0.0.6"]), subnet: s(&["24", "16"]), conflict: "10.0.0.6".into(), ..Default::default() }])[0];
         assert_eq!((a.cfg.address.as_str(), a.extra_ips.as_slice(), a.conflict.as_str()), ("10.0.0.5", &s(&["10.0.0.6"])[..], "10.0.0.6"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_fixed_address_waiting_for_the_cable_is_not_dhcp() {
+        let saved = ["192.168.77.10".to_string()];
+        assert!(!native::on_dhcp(true, Some(1), &saved), "given with the cable out: Windows still says DHCP");
+        assert!(native::on_dhcp(true, None, &saved) && native::on_dhcp(true, Some(0), &saved), "an extra address beside DHCP");
+        assert!(native::on_dhcp(true, Some(1), &[]), "nothing waits");
+        assert!(!native::on_dhcp(false, None, &saved));
     }
 
     #[test]

@@ -171,6 +171,8 @@ pub fn set_address(index: u32, static_ip: Option<(&str, &str)>) -> Result<()> {
     let wmi = Wmi::connect(r"ROOT\StandardCimv2")?;
     if static_ip.is_none() {
         delete(&wmi, &format!("SELECT * FROM MSFT_NetIPAddress WHERE InterfaceIndex={index} AND AddressFamily=2 AND PrefixOrigin=1"))?; // 1 = manual
+        // A fixed address given with the cable out left this, and Windows would turn DHCP off again once connected.
+        forget(&tcpip_key(index)?, "DisableDhcpOnConnect").map_err(|code| format!("Could not keep DHCP on for when the cable is in (error {code})"))?;
     }
     delete(&wmi, &format!("SELECT * FROM MSFT_NetRoute WHERE InterfaceIndex={index} AND DestinationPrefix='0.0.0.0/0'"))
 }
@@ -246,17 +248,34 @@ fn adapter_guid(wmi: &Wmi, index: u32) -> Result<String> {
     Ok(guid)
 }
 
+/// The adapter's Tcpip key, under HKEY_LOCAL_MACHINE.
+fn tcpip_key(index: u32) -> Result<HSTRING> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::*;
+    let (mut luid, mut guid) = Default::default();
+    if unsafe { ConvertInterfaceIndexToLuid(index, &mut luid) != 0 || ConvertInterfaceLuidToGuid(&luid, &mut guid) != 0 } {
+        return Err("That adapter is gone".into());
+    }
+    Ok(HSTRING::from(format!(r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{{{:?}}}",
+        windows::core::GUID { data1: guid.data1, data2: guid.data2, data3: guid.data3, data4: guid.data4 })))
+}
+
+/// Removes a value from the key; one that is not there is fine. The error is Windows' code.
+fn forget(key: &HSTRING, value: &str) -> std::result::Result<(), u32> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RegDeleteKeyValueW};
+    match unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), HSTRING::from(value).as_ptr()) } { 0 | 2 => Ok(()), c => Err(c) }   // 2: none saved
+}
+
 /// Interface metric, None = automatic. IP Helper changes it now. What survives a restart is the
 /// `InterfaceMetric` value under the adapter's Tcpip key (the CIM persistent store reads and writes that same
 /// value): a number there is a manual metric, no value is automatic. No API empties it (Set-NetIPInterface
 /// -AutomaticMetric Enabled leaves the number, and the next restart brings it back), so it is deleted here.
 pub fn set_metric(index: u32, metric: Option<u32>) -> Result<()> {
     use windows_sys::Win32::NetworkManagement::IpHelper::*;
-    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_DWORD, RegDeleteKeyValueW, RegSetKeyValueW};
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_DWORD, RegSetKeyValueW};
     let mut row = MIB_IPINTERFACE_ROW { Family: windows_sys::Win32::Networking::WinSock::AF_INET, InterfaceIndex: index, ..Default::default() };
-    let (mut luid, mut guid) = Default::default();
+    let key = tcpip_key(index)?;
     unsafe {
-        if GetIpInterfaceEntry(&mut row) != 0 || ConvertInterfaceIndexToLuid(index, &mut luid) != 0 || ConvertInterfaceLuidToGuid(&luid, &mut guid) != 0 {
+        if GetIpInterfaceEntry(&mut row) != 0 {
             return Err("That adapter is gone".into());
         }
         row.UseAutomaticMetric = metric.is_none();
@@ -266,12 +285,9 @@ pub fn set_metric(index: u32, metric: Option<u32>) -> Result<()> {
         if code != 0 {
             return Err(format!("Could not set the interface metric (error {code})"));
         }
-        let key = HSTRING::from(format!(r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{{{:?}}}",
-            windows::core::GUID { data1: guid.data1, data2: guid.data2, data3: guid.data3, data4: guid.data4 }));
-        let name = HSTRING::from("InterfaceMetric");
         let code = match metric {
-            Some(m) => RegSetKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), REG_DWORD, (&m as *const u32).cast(), 4),
-            None => match RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr()) { 2 => 0, c => c }, // 2: none saved
+            Some(m) => RegSetKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), HSTRING::from("InterfaceMetric").as_ptr(), REG_DWORD, (&m as *const u32).cast(), 4),
+            None => forget(&key, "InterfaceMetric").err().unwrap_or(0),
         };
         if code != 0 {
             return Err(format!("Set the metric, but could not keep it for after a restart (error {code})"));
