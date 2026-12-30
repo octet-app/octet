@@ -9,6 +9,8 @@ mod mcp;
 #[cfg(windows)]
 mod shortcut;
 #[cfg(windows)]
+mod startup;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod win;
@@ -150,6 +152,10 @@ fn started_again(app: &tauri::AppHandle, args: &[String]) {
         shortcut::keep(pick);
         let _ = app.emit("tray", "shortcut");
         return;
+    }
+    #[cfg(windows)]
+    if args.iter().any(|a| a == startup::FLAG) {
+        return;   // Windows' own start, and Octet is already here
     }
     let _ = args;
     bring(app);
@@ -455,6 +461,23 @@ fn set_always_admin(on: bool) -> Result<(), String> {
     }
 }
 
+/// Whether Octet starts with Windows, in the tray (see startup.rs). macOS has its own list for that.
+#[tauri::command]
+fn starts_with_windows() -> bool {
+    #[cfg(windows)]
+    return startup::Keys::windows().is_on();
+    #[cfg(not(windows))]
+    false
+}
+
+#[tauri::command]
+fn set_start_with_windows(on: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    return startup::Keys::windows().set(on, &std::env::current_exe().map_err(|e| e.to_string())?);
+    #[cfg(not(windows))]
+    Err(format!("Only on Windows ({on})"))
+}
+
 /// Start an elevated copy now and close this one. Err if UAC was declined.
 /// Off the main thread: ShellExecuteEx waits for the UAC answer, and the window would hang meanwhile.
 #[tauri::command]
@@ -467,9 +490,20 @@ async fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
     }).await
 }
 
+/// Started by Windows at sign-in: the window stays in the tray until it is asked for.
+fn in_tray() -> bool {
+    #[cfg(windows)]
+    return std::env::args().any(|a| a == startup::FLAG);
+    #[cfg(not(windows))]
+    false
+}
+
 /// The page has painted its first frame: show the window now, so it never opens white.
 #[tauri::command]
 fn ready(window: tauri::WebviewWindow) {
+    if in_tray() {
+        return;
+    }
     let _ = window.show();
     let _ = window.set_focus();
 }
@@ -519,7 +553,7 @@ fn main() {
     } else if args.iter().any(|a| a == "--updated" || a == "--restarted") {
         std::thread::sleep(std::time::Duration::from_millis(700));   // started by 0.2.0 or older, which pass no pid
     }
-    if !restarted && always_admin() && !args.iter().any(|a| a == "--admin") && !net::elevated() && let Ok(exe) = std::env::current_exe() {
+    if !restarted && !in_tray() && always_admin() && !args.iter().any(|a| a == "--admin") && !net::elevated() && let Ok(exe) = std::env::current_exe() {
         // No window or single-instance lock exists yet, so the elevated copy needn't wait.
         #[cfg(windows)]
         let params = shortcut::asked(&args).map_or("--admin".into(), |p| format!("--admin {}", shortcut::args(&p)));
@@ -567,6 +601,9 @@ fn main() {
                     }
                 }
                 tray::install(app.handle())?;
+                if let Ok(exe) = std::env::current_exe() {
+                    startup::Keys::windows().follow(&exe);
+                }
             }
             // macOS: the same in the menu bar, with the quick changes in its menu (see menubar.rs).
             #[cfg(target_os = "macos")]
@@ -575,7 +612,7 @@ fn main() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(3));
-                if let Some(w) = handle.get_webview_window("main")
+                if !in_tray() && let Some(w) = handle.get_webview_window("main")
                     && !w.is_visible().unwrap_or(true) { let _ = w.show(); }
             });
             // Wi-Fi names are location data on macOS: ask once, so the header can show the network.
@@ -592,7 +629,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            read_adapters, change, tray_update, tray_profiles, make_shortcut, launch_pick, show_window, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, open_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
+            read_adapters, change, tray_update, tray_profiles, make_shortcut, launch_pick, show_window, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, open_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, starts_with_windows, set_start_with_windows, restart_as_admin
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Octet")
