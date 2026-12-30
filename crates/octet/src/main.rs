@@ -7,6 +7,8 @@ mod ics;
 mod lldp;
 mod mcp;
 #[cfg(windows)]
+mod shortcut;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod win;
@@ -113,6 +115,44 @@ fn tray_profiles() {}
 #[tauri::command]
 fn tray_profiles(app: tauri::AppHandle, adapters: Vec<tray::Card>, profiles: Vec<String>) -> Result<(), String> {
     tray::set(&app, &adapters, &profiles).map_err(|e| e.to_string())
+}
+
+/// A desktop shortcut to a profile on one adapter (Windows). Returns the file's name.
+#[tauri::command]
+async fn make_shortcut(app: tauri::AppHandle, id: String, profile: String, title: String) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let dir = app.path().desktop_dir().map_err(|e| e.to_string())?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        blocking(move || shortcut::make(&dir, &title, &exe, &(id, profile)).map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned())).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, profile, title);
+        Err("Shortcuts are for Windows".into())
+    }
+}
+
+/// What a shortcut asked for, once: adapter id, profile, and whether to fill the form only. That is when Octet already
+/// has admin rights: no prompt would stand between any program that starts Octet and the network.
+#[tauri::command]
+fn launch_pick() -> Option<(String, String, bool)> {
+    #[cfg(windows)]
+    return shortcut::take().map(|(id, profile)| (id, profile, net::elevated()));
+    #[cfg(not(windows))]
+    None
+}
+
+/// Octet was started again: from a profile's shortcut the page takes the pick, else the window comes up.
+fn started_again(app: &tauri::AppHandle, args: &[String]) {
+    #[cfg(windows)]
+    if let Some(pick) = shortcut::asked(args) {
+        shortcut::keep(pick);
+        let _ = app.emit("tray", "shortcut");
+        return;
+    }
+    let _ = args;
+    bring(app);
 }
 
 /// The page has something to ask or to say about a profile picked while the window was away.
@@ -459,12 +499,20 @@ fn main() {
     }
     if !restarted && always_admin() && !args.iter().any(|a| a == "--admin") && !net::elevated() && let Ok(exe) = std::env::current_exe() {
         // No window or single-instance lock exists yet, so the elevated copy needn't wait.
-        if change::run_as_admin(&exe, "--admin", false).is_ok() {
+        #[cfg(windows)]
+        let params = shortcut::asked(&args).map_or("--admin".into(), |p| format!("--admin {}", shortcut::args(&p)));
+        #[cfg(not(windows))]
+        let params = "--admin".to_string();
+        if change::run_as_admin(&exe, &params, false).is_ok() {
             return;
         }
     } // UAC declined: carry on without admin rights.
+    #[cfg(windows)]
+    if let Some(pick) = shortcut::asked(&args) {
+        shortcut::keep(pick);   // the page takes it once it has read the adapters
+    }
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| bring(app)))   // it may be hidden in the tray
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| started_again(app, &args)))   // it may be hidden in the tray
         // Closing hides to the tray (Windows: the X, Alt+F4, the taskbar) or the menu bar (macOS: the red button, ⌘W),
         // and Octet keeps running; Quit in that menu (or ⌘Q) exits. On a Mac it also leaves the Dock until it is opened again.
         .on_window_event(|w, e| {
@@ -522,7 +570,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            read_adapters, change, tray_update, tray_profiles, show_window, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
+            read_adapters, change, tray_update, tray_profiles, make_shortcut, launch_pick, show_window, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Octet")

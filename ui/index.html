@@ -1131,7 +1131,7 @@ html.app, html.app body { overflow: hidden; }
 .pfsel .caret { transition: transform 180ms var(--ease-out); }
 .pfsel[aria-expanded=true] .caret { transform: rotate(180deg); }
 .pfsel input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--ink); font: inherit; outline: none; }
-.pflist { position: absolute; left: 0; top: calc(var(--row-h) + 4px); z-index: 6; width: var(--octets-w); max-height: 260px; overflow-y: auto; padding: 4px; display: grid; border: 1px solid var(--border);
+.pflist { position: absolute; left: 0; top: calc(var(--row-h) + 4px); z-index: 6; width: var(--octets-w); max-height: 260px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; padding: 4px; display: grid; border: 1px solid var(--border);
   border-radius: var(--r-item); background: var(--surface); box-shadow: 0 10px 28px oklch(0 0 0 / 0.28); transform-origin: 30% 0; animation: pfin 160ms var(--ease-out); }
 .pflist[hidden] { display: none; }
 @keyframes pfin { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
@@ -1146,6 +1146,8 @@ html.app, html.app body { overflow: hidden; }
 .pflist .del { width: 28px; height: 28px; margin-right: 2px; display: grid; place-items: center; border: 0; border-radius: var(--r-input); background: none; color: var(--faint); cursor: pointer; opacity: 0; }
 .pflist .pfrow:hover .del, .pflist .del:focus-visible { opacity: 1; }
 .pflist .del:hover { color: var(--bad); }
+.pflist .go { margin-right: 0; }
+.pflist .go:hover { color: var(--accent); }
 .pflist .pfmove { position: sticky; bottom: -4px; display: grid; grid-template-columns: 1fr 1fr; margin: 0 -4px -4px; padding: 4px; border-top: 1px solid var(--border); background: var(--surface); }
 .pflist .pfmove .pick { border-radius: var(--r-input); }
 .pflist .pfmove .pick i { grid-row: auto; }
@@ -1609,6 +1611,7 @@ const demoInvoke = (cmd, a = {}) => new Promise((res, rej) => setTimeout(() => {
     if (r.op === "ipv6") { const y = adapters[sel]; y.ipv6On = r.on; y.ipv6 = r.on ? ["fe80::1c2a:5ff:fe3b:9a01"] : []; }
     return res();
   }
+  if (cmd === "make_shortcut") return res(a.title + ".lnk");
   if (cmd === "save_profiles") return res("C:\\Users\\you\\Downloads\\Octet-profiles.json");
   rej(`demo: ${cmd}`);
 }, cmd === "change" ? 900 : cmd === "switch_port" ? 3400 : cmd === "scan_host" ? 40 + Math.random() * 160 : cmd === "public_ip" ? 700
@@ -2949,7 +2952,7 @@ function profileImport(text) {
   if (!Array.isArray(found) || !found.length) return null;
   const list = profiles(), got = { added: 0, same: 0, bad: [] };
   for (const p of found) {
-    const name = typeof p?.name === "string" ? p.name.trim().slice(0, 40) : "", cfg = profileClean(p?.cfg);
+    const name = typeof p?.name === "string" ? p.name.replace(/[\x00-\x1f]+/g, " ").trim().slice(0, 40) : "", cfg = profileClean(p?.cfg);
     if (!name || !cfg) { got.bad.push(name || "?"); continue; }
     for (let n = 1; ; n++) {
       const end = n > 1 ? ` (${n})` : "", as = name.slice(0, 40 - end.length) + end, here = list.find(x => x.name.toLowerCase() === as.toLowerCase());
@@ -3058,17 +3061,21 @@ function pfDraw() {
 function pfClose() { $("pf-list").hidden = true; $("pf-sel").setAttribute("aria-expanded", false); }
 function pfOpen() {
   const list = $("pf-list"), cur = pfMatch(draft);
-  const row = (name, sub, icon, onpick, ondel) => {
+  const row = (name, sub, icon, onpick, ondel, key = name) => {
     const r = swEl("div", "pfrow" + (name === cur ? " cur" : "")), p = swEl("button", "pick");
     p.setAttribute("role", "option"); p.setAttribute("aria-selected", name === cur);
     p.append(swEl("i", "ph " + (name === cur ? "ph-check" : icon)), swEl("span", "", name), swEl("small", "", sub));
     p.onclick = () => { pfClose(); onpick(); };
     r.append(p);
+    if (!mac && pfTakes(adapters[sel])) {
+      const x = swEl("button", "del go"); x.title = L(`Desktop shortcut: ${name} on ${adapters[sel].name}`, `Shortcut บนเดสก์ท็อป: ${name} ที่ ${adapters[sel].name}`); x.setAttribute("aria-label", x.title);
+      x.append(swEl("i", "ph ph-desktop")); x.onclick = e => { e.stopPropagation(); pfClose(); $("pf-sel").focus(); pfShortcut(key); }; r.append(x);
+    }
     if (ondel) { const x = swEl("button", "del"); x.title = L(`Delete ${name}`, `ลบ ${name}`); x.setAttribute("aria-label", x.title); x.append(swEl("i", "ph ph-x")); x.onclick = e => { e.stopPropagation(); ondel(); pfOpen(); pfDraw(); }; r.append(x); }
     return r;
   };
   const auto = L("Automatic (DHCP)", "อัตโนมัติ (DHCP)");
-  list.replaceChildren(row(auto, L("always here", "มีให้เสมอ"), "ph-arrows-clockwise", () => pfPick({ cfg: { ipAuto: true, dnsAuto: true } })),
+  list.replaceChildren(row(auto, L("always here", "มีให้เสมอ"), "ph-arrows-clockwise", () => pfPick({ cfg: { ipAuto: true, dnsAuto: true } }), null, ""),
     ...(profiles().length ? [swEl("hr")] : []),
     ...profiles().map(p => row(p.name, pfShort(p.cfg), "ph-stack", () => pfPick(p), () => profileDelete(p.name))), pfMove());
   list.hidden = false; $("pf-sel").setAttribute("aria-expanded", true);
@@ -3102,7 +3109,7 @@ async function pfExport() {
   } catch (e) { say(L("Could not save the file: ", "บันทึกไฟล์ไม่ได้: ") + e, "bad", "warning"); }
 }
 function pfPick(p) { draft = profileFill(structuredClone(draft), p); renderForm(true); }
-// ---- Profiles from outside the window: the tray (Windows) ----
+// ---- Profiles from outside the window: the tray and desktop shortcuts (Windows) ----
 // Picked there, a profile goes through the form and Apply like any other. The window comes up only to ask something or to
 // say what went wrong: `unseen` is on from the pick until it ends (say, ask and failed read it).
 function bringUp() {
@@ -3113,7 +3120,7 @@ function bringUp() {
   if (tauri) invoke("show_window").catch(() => {});
 }
 function pfTakes(a) { return !hidden.has(a.id) && a.state !== "disabled" && !a.ppp; }
-async function pfApply(id, name) {   // name "": Automatic (DHCP)
+async function pfApply(id, name, fill = false) {   // name "": Automatic (DHCP); fill: stop before Apply
   const no = text => { bringUp(); say(text, "bad", "warning"); };
   const i = adapters.findIndex(a => String(a.id) === id && pfTakes(a)), p = name ? profiles().find(x => x.name === name) : { cfg: { ipAuto: true, dnsAuto: true } };
   if (busyNow || document.querySelector("dialog[open]")) return bringUp();   // something is already asked or under way: that first
@@ -3125,7 +3132,17 @@ async function pfApply(id, name) {   // name "": Automatic (DHCP)
   pfPick(p);
   if (problems().length) return bringUp();   // the form marks them
   if (!changed().length) return;
+  if (fill) { bringUp(); say(L("Filled in: check it, then Apply", "กรอกให้แล้ว ตรวจดูแล้วกดบันทึก")); return; }
   unseen = true; $("apply").onclick();
+}
+// Octet was started from a shortcut, or again while it runs. Rust says whether to fill only: see launch_pick.
+async function pfLaunch() { const x = await invoke("launch_pick").catch(() => null); if (x) await pfApply(...x); }
+async function pfShortcut(name) {
+  const a = adapters[sel], what = name || "Automatic (DHCP)";
+  try {
+    const made = await net("make_shortcut", { id: String(a.id), profile: name, title: `${what} - ${a.name}` });
+    say(L(`On the desktop: ${made}`, `อยู่บนเดสก์ท็อปแล้ว: ${made}`), "ok", "check"); $("status").title = made;
+  } catch (e) { say(L("Could not make the shortcut: ", "สร้าง Shortcut ไม่ได้: ") + e, "bad", "warning"); }
 }
 // The prompt was declined: the picked values leave the form, or the next pick would find them as edits to apply first.
 function pfDrop() { unseen = false; draft = structuredClone(cfgOf(adapters[sel])); renderForm(true); }
@@ -3488,6 +3505,7 @@ tauri?.event.listen("tray", e => {
   else if (a === "update-download" && upd.s === "new") advanceUpdate();
   else if (a === "update-restart" && ["ready", "restart-failed"].includes(upd.s)) advanceUpdate();
   else if (a === "share-stopped") { forget("octet-share"); shDevs = []; shMndp = []; renderShare(); say(L("Sharing stopped", "หยุดแชร์แล้ว"), "ok"); }
+  else if (a === "shortcut") pfLaunch();
   else if (a?.profile) pfApply(...a.profile);
   else if (a?.error) say(String(a.error), "bad");
 });
@@ -5360,6 +5378,7 @@ sel = Math.max(0, firstVisible());
   document.querySelector(".scroll").classList.remove("loading");
   renderList(true); renderAdapter(true);
   if (err) { say(L("Could not read adapters: ", "อ่านอะแดปเตอร์ไม่ได้: ") + err, "bad"); $("status").title = String(err); }
+  else if (tauri) pfLaunch();
 });
 setRail(true, true);
 // The window stays hidden until this first frame is drawn (no white flash).
