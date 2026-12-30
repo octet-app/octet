@@ -1146,6 +1146,11 @@ html.app, html.app body { overflow: hidden; }
 .pflist .del { width: 28px; height: 28px; margin-right: 2px; display: grid; place-items: center; border: 0; border-radius: var(--r-input); background: none; color: var(--faint); cursor: pointer; opacity: 0; }
 .pflist .pfrow:hover .del, .pflist .del:focus-visible { opacity: 1; }
 .pflist .del:hover { color: var(--bad); }
+.pflist .pfmove { position: sticky; bottom: -4px; display: grid; grid-template-columns: 1fr 1fr; margin: 0 -4px -4px; padding: 4px; border-top: 1px solid var(--border); background: var(--surface); }
+.pflist .pfmove .pick { border-radius: var(--r-input); }
+.pflist .pfmove .pick i { grid-row: auto; }
+.pflist .pfmove .pick:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }
+.pflist .pfmove .pick:disabled { opacity: 0.45; cursor: default; }
 .pflist hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 @media (prefers-reduced-motion: reduce) { .pflist { animation: none; } .pfsel .caret { transition: none; } }
 </style>
@@ -1604,6 +1609,7 @@ const demoInvoke = (cmd, a = {}) => new Promise((res, rej) => setTimeout(() => {
     if (r.op === "ipv6") { const y = adapters[sel]; y.ipv6On = r.on; y.ipv6 = r.on ? ["fe80::1c2a:5ff:fe3b:9a01"] : []; }
     return res();
   }
+  if (cmd === "save_profiles") return res("C:\\Users\\you\\Downloads\\Octet-profiles.json");
   rej(`demo: ${cmd}`);
 }, cmd === "change" ? 900 : cmd === "switch_port" ? 3400 : cmd === "scan_host" ? 40 + Math.random() * 160 : cmd === "public_ip" ? 700
   // A name nobody answers for takes seconds on a real network (DNS, LLMNR and NetBIOS all time out).
@@ -1907,24 +1913,24 @@ const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.
 
 // ---------- validation and state ----------
 const validIp = v => /^\d{1,3}(\.\d{1,3}){3}$/.test(v) && v.split(".").every(o => +o <= 255);
-function problems() {
+// The draft against what its adapter has; an imported profile against nothing.
+function problems(d = draft, now = cfgOf(adapters[sel])) {
   const out = [];
-  if (!draft.ipAuto) {
-    const p = prefixOf(draft.subnet), host = validIp(draft.address) && p > 0 && p < 31 ? ipNum(draft.address) % 2 ** (32 - p) : 1;
-    if (!validIp(draft.address) || host === 0 || host === 2 ** (32 - p) - 1) out.push(["address", t("ip")]);
-    if (prefixOf(draft.subnet) < 1) out.push(["subnet", t("subnet")]);
-    if (draft.gateway && !validIp(draft.gateway)) out.push(["gateway", t("gateway")]);
+  if (!d.ipAuto) {
+    const p = prefixOf(d.subnet), host = validIp(d.address) && p > 0 && p < 31 ? ipNum(d.address) % 2 ** (32 - p) : 1;
+    if (!validIp(d.address) || host === 0 || host === 2 ** (32 - p) - 1) out.push(["address", t("ip")]);
+    if (prefixOf(d.subnet) < 1) out.push(["subnet", t("subnet")]);
+    if (d.gateway && !validIp(d.gateway)) out.push(["gateway", t("gateway")]);
   }
   {
-    draft.extra.forEach((x, i) => { if (!validIp(x.address) || prefixOf(x.subnet) < 1 || x.address === draft.address) out.push([`extra${i}`, `${t("ip")} ${i + 2}` + (validIp(x.address) && prefixOf(x.subnet) < 1 ? " CIDR" : "")]); });
+    d.extra.forEach((x, i) => { if (!validIp(x.address) || prefixOf(x.subnet) < 1 || x.address === d.address) out.push([`extra${i}`, `${t("ip")} ${i + 2}` + (validIp(x.address) && prefixOf(x.subnet) < 1 ? " CIDR" : "")]); });
     // A metric Windows already has passes as it is, even past 9999 (a VPN's routes): only typed ones are checked.
-    const now = cfgOf(adapters[sel]);
-    draft.gws.forEach((g, i) => { if (!validIp(g.gateway) || !okMetric(g.metric) && g.metric !== now.gws.find(x => x.gateway === g.gateway)?.metric) out.push([`gw${i}`, `${t("gateway")} ${i + 2}`]); });
-    if (!okMetric(draft.gwMetric) && draft.gwMetric !== now.gwMetric) out.push(["gwMetric", t("metric")]);
+    d.gws.forEach((g, i) => { if (!validIp(g.gateway) || !okMetric(g.metric) && g.metric !== now.gws.find(x => x.gateway === g.gateway)?.metric) out.push([`gw${i}`, `${t("gateway")} ${i + 2}`]); });
+    if (!okMetric(d.gwMetric) && d.gwMetric !== now.gwMetric) out.push(["gwMetric", t("metric")]);
   }
-  if (!draft.dnsAuto) {
-    if (draft.dns1 && !validIp(draft.dns1)) out.push(["dns1", t("dns1")]);
-    if (draft.dns2 && !validIp(draft.dns2)) out.push(["dns2", t("dns2")]);
+  if (!d.dnsAuto) {
+    if (d.dns1 && !validIp(d.dns1)) out.push(["dns1", t("dns1")]);
+    if (d.dns2 && !validIp(d.dns2)) out.push(["dns2", t("dns2")]);
   }
   return out;
 }
@@ -2899,6 +2905,58 @@ function profileSave(name, cfg) {
 function profileDelete(name) { const list = profiles().filter(p => p.name !== name); keep("octet-profiles", JSON.stringify(list)); return list; }
 // Onto the draft (the form then shows it as changed); a key the profile lacks stays as it is.
 function profileFill(d, p) { for (const k of PROFILE_KEYS) if (k in p.cfg) d[k] = structuredClone(p.cfg[k]); return d; }
+// ---- Moving profiles: one file out, that file or Simple IP Config's profiles.ini in ----
+const profileFile = () => JSON.stringify({ app: "Octet", profiles: profiles() }, null, 2);
+// A file's text. Old INI files carry no mark of their encoding: not UTF-8 means the Windows code page.
+function profileText(bytes) {
+  if (bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder("utf-16le").decode(bytes);
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder(lang === "th" ? "windows-874" : "windows-1252").decode(bytes); }
+}
+// Simple IP Config: a section per profile, its name with [ ] and line breaks spelled out. Adapter, memo and
+// "register in DNS" have no place in a profile here.
+function profileIni(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const head = line.match(/^\s*\[(.*)\]\s*$/), eq = line.indexOf("=");
+    if (head) out.push({ name: head[1].replaceAll("{lb}", "[").replaceAll("{rb}", "]").replaceAll("{crlf}", " "), v: {} });
+    else if (out.length && eq > 0) out.at(-1).v[line.slice(0, eq).trim().toLowerCase()] = line.slice(eq + 1).trim();
+  }
+  const ip = v => /^[0.\s]*$/.test(v ?? "") ? "" : v;   // an empty field may be written as dots or zeros
+  return out.filter(p => p.name.toLowerCase() !== "options").map(({ name, v }) => ({ name, cfg: /^(true|false)$/i.test(v.ipauto) && {
+    ipAuto: /^true$/i.test(v.ipauto), address: ip(v.ipaddress), subnet: ip(v.ipsubnet), gateway: ip(v.ipgateway),
+    dnsAuto: /^true$/i.test(v.dnsauto), dns1: ip(v.ipdnspref), dns2: ip(v.ipdnsalt) } }));
+}
+// What a profile keeps, from a file nobody checked: only the known fields, as text. null: the form would refuse it.
+function profileClean(c) {
+  if (!c || typeof c !== "object") return null;
+  const text = v => typeof v === "string" ? v.trim() : "", ip = v => validIp(text(v)) ? text(v).split(".").map(Number).join(".") : text(v);
+  const rows = (v, f) => Array.isArray(v) ? v.map(x => f(x ?? {})) : [];
+  const ipAuto = c.ipAuto === true, out = { ipAuto, address: ip(c.address), subnet: ip(c.subnet), gateway: ip(c.gateway), gwMetric: text(c.gwMetric),
+    extra: rows(c.extra, x => ({ address: ip(x.address), subnet: ip(x.subnet) })), gws: rows(c.gws, x => ({ gateway: ip(x.gateway), metric: text(x.metric) })),
+    dnsAuto: ipAuto && c.dnsAuto === true, dns1: ip(c.dns1), dns2: ip(c.dns2) };   // a static IP takes no DNS from DHCP
+  if (problems(out, { gws: [], gwMetric: "" }).length) return null;
+  for (const k of ["address", "gateway", "dns1", "dns2"]) if (!validIp(out[k])) out[k] = "";   // unused on Automatic, so not refused above
+  return out;
+}
+// { added, same, bad: names left out }, or null when the text holds no profile. One already here is never changed: the
+// same name with other values goes in as "Name (2)".
+function profileImport(text) {
+  let found;
+  if (/^\s*\{/.test(text)) { try { found = JSON.parse(text).profiles; } catch {} } else { found = profileIni(text); if (!found.some(p => p.cfg)) return null; }
+  if (!Array.isArray(found) || !found.length) return null;
+  const list = profiles(), got = { added: 0, same: 0, bad: [] };
+  for (const p of found) {
+    const name = typeof p?.name === "string" ? p.name.trim().slice(0, 40) : "", cfg = profileClean(p?.cfg);
+    if (!name || !cfg) { got.bad.push(name || "?"); continue; }
+    for (let n = 1; ; n++) {
+      const end = n > 1 ? ` (${n})` : "", as = name.slice(0, 40 - end.length) + end, here = list.find(x => x.name.toLowerCase() === as.toLowerCase());
+      if (!here) { list.push({ name: as, cfg }); got.added++; break; }
+      if (same(profileClean(here.cfg), cfg)) { got.same++; break; }
+    }
+  }
+  if (got.added) keep("octet-profiles", JSON.stringify(list.sort((a, b) => a.name.localeCompare(b.name))));
+  return got;
+}
 // ---- Switch port: which switch and port this cable goes to (CDP/LLDP), right of the device name ----
 // Per adapter id: { st: "listen" | "found" | "none" | "err", t0, n, at, err }. Unplugged, it's forgotten: a new cable listens again.
 const sw = {};
@@ -3008,9 +3066,36 @@ function pfOpen() {
   const auto = L("Automatic (DHCP)", "อัตโนมัติ (DHCP)");
   list.replaceChildren(row(auto, L("always here", "มีให้เสมอ"), "ph-arrows-clockwise", () => pfPick({ cfg: { ipAuto: true, dnsAuto: true } })),
     ...(profiles().length ? [swEl("hr")] : []),
-    ...profiles().map(p => row(p.name, pfShort(p.cfg), "ph-stack", () => pfPick(p), () => profileDelete(p.name))));
+    ...profiles().map(p => row(p.name, pfShort(p.cfg), "ph-stack", () => pfPick(p), () => profileDelete(p.name))), pfMove());
   list.hidden = false; $("pf-sel").setAttribute("aria-expanded", true);
   (list.querySelector(".cur .pick") || list.querySelector(".pick")).focus();
+}
+// The list's foot: profiles in from a file, and out to one.
+function pfMove() {
+  const foot = swEl("div", "pfmove"), b = (icon, text, title, go) => {
+    const x = swEl("button", "pick"); x.setAttribute("role", "option"); x.setAttribute("aria-selected", false); x.title = title;
+    x.append(swEl("i", "ph " + icon), swEl("span", "", text)); x.onclick = () => { pfClose(); $("pf-sel").focus(); go(); }; return x;
+  };
+  const out = b("ph-upload-simple", L("Export", "ส่งออก"), L("Save every profile to a file in Downloads", "บันทึกทุกโปรไฟล์เป็นไฟล์ใน Downloads"), pfExport);
+  out.disabled = !profiles().length;
+  foot.append(b("ph-download-simple", L("Import…", "นำเข้า…"), L("From an Octet file, or Simple IP Config's profiles.ini", "จากไฟล์ของ Octet หรือ profiles.ini ของ Simple IP Config"), () => pfFile.click()), out);
+  return foot;
+}
+const pfFile = Object.assign(swEl("input"), { type: "file", accept: ".json,.ini" });
+pfFile.onchange = async () => {
+  const f = pfFile.files[0]; pfFile.value = ""; if (!f) return;
+  const got = f.size > 1e6 ? null : await f.arrayBuffer().then(b => profileImport(profileText(new Uint8Array(b))), () => null);
+  if (!got) { say(L(`No profiles in ${f.name}`, `ไม่มีโปรไฟล์ใน ${f.name}`), "bad", "warning"); return; }
+  pfDraw();
+  say([L(`${got.added} imported`, `นำเข้า ${got.added}`), got.same && L(`${got.same} already here`, `มีอยู่แล้ว ${got.same}`), got.bad.length && L(`${got.bad.length} left out`, `ใช้ไม่ได้ ${got.bad.length}`)].filter(Boolean).join(" · "),
+    got.bad.length ? "bad" : "ok", got.bad.length ? "warning" : "check");
+  if (got.bad.length) $("status").title = L("Left out, the values are not valid: ", "ไม่ได้นำเข้าเพราะค่าไม่ถูกต้อง: ") + got.bad.join(", ");
+};
+async function pfExport() {
+  try {
+    const path = await net("save_profiles", { text: profileFile() });
+    say(L(`Saved in Downloads: ${path.split(/[\\/]/).pop()}`, `บันทึกใน Downloads แล้ว: ${path.split(/[\\/]/).pop()}`), "ok", "check"); $("status").title = path;
+  } catch (e) { say(L("Could not save the file: ", "บันทึกไฟล์ไม่ได้: ") + e, "bad", "warning"); }
 }
 function pfPick(p) { draft = profileFill(structuredClone(draft), p); renderForm(true); }
 $("pf-sel").onclick = e => { e.stopPropagation(); if (busyNow || $("pf-sel").querySelector("input")) return; $("pf-list").hidden ? pfOpen() : pfClose(); };

@@ -11,10 +11,11 @@ python scripts/icons.py --check     # every Phosphor icon the UI names must be i
 node scripts/check-adapter-state.cjs    # reads, Apply, Share, DHCP, feedback
 node scripts/check-contracts.cjs        # words Rust and the page share
 node scripts/check-diagnostics.cjs      # Ping and Scan
+node scripts/check-profiles.cjs         # profiles in and out
 node scripts/check-update-state.cjs     # updates
 ```
 
-The four Node checks need nothing installed and never touch your network. What each workflow's states are, and what must stay true of them: [docs/state-machines.md](docs/state-machines.md).
+The five Node checks need nothing installed and never touch your network. What each workflow's states are, and what must stay true of them: [docs/state-machines.md](docs/state-machines.md).
 
 The UI is one file, `ui/index.html`. Open it in a browser for a demo with sample data and a *Scenario* picker; no build needed. On a Mac, `crates/octet/macos/bundle.sh` makes `Octet.app` and `Octet.dmg`. More in [docs/guide.md](docs/guide.md).
 

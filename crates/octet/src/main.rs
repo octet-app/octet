@@ -288,6 +288,27 @@ fn send_feedback(kind: String, text: String) -> Result<u64, String> {
     serde_json::from_str::<serde_json::Value>(rest).ok().and_then(|v| v["number"].as_u64()).ok_or_else(|| "Sent, but no issue number came back".into())
 }
 
+/// Every profile, as a file in Downloads. Returns its path.
+#[tauri::command]
+async fn save_profiles(app: tauri::AppHandle, text: String) -> Result<String, String> {
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    blocking(move || save_new(&dir, "Octet-profiles", "json", &text).map(|p| p.display().to_string())).await
+}
+
+/// Writes `text` to a file of its own in `dir`: "name.ext", or "name (2).ext" and so on when that is taken.
+fn save_new(dir: &std::path::Path, name: &str, ext: &str, text: &str) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    for n in 1..1000 {
+        let path = dir.join(if n == 1 { format!("{name}.{ext}") } else { format!("{name} ({n}).{ext}") });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => return f.write_all(text.as_bytes()).map(|_| path).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(format!("Too many {name} files in {}", dir.display()))
+}
+
 /// Opens one of Octet's own pages in the default browser. A fixed list, so the
 /// page can't be made to launch anything else.
 #[tauri::command(async)]
@@ -500,7 +521,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            read_adapters, change, tray_update, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
+            read_adapters, change, tray_update, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Octet")
@@ -535,6 +556,17 @@ mod tests {
         }
         // What a failed folder lookup gives: nothing starts, not even a netsh.exe in the current folder.
         assert!(std::process::Command::new(std::path::Path::new(super::NO_FOLDER).join("netsh.exe")).spawn().is_err());
+    }
+
+    #[test]
+    fn saves_beside_a_file_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("octet-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (super::save_new(&dir, "p", "json", "one").unwrap(), super::save_new(&dir, "p", "json", "two").unwrap());
+        assert_eq!((std::fs::read_to_string(&a).unwrap(), std::fs::read_to_string(&b).unwrap()), ("one".into(), "two".into()));
+        assert!(b.ends_with("p (2).json"), "{b:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(super::save_new(&dir, "p", "json", "x").is_err());
     }
 
     #[test]
