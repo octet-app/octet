@@ -154,5 +154,27 @@ async function checkTray() {
   assert.equal(ctx.draft.address, '1.2.3.4', 'typed in the window: kept');
 }
 
-checkTray().then(() => console.log('Profiles: export, import, Simple IP Config, name clashes, bad files and encodings, and picks from the tray and shortcuts passed'))
+// Import's picker: on Windows it is Rust's, because WebView2 opens none while Octet runs as administrator.
+async function checkPicker() {
+  const said = [], taken = []; let clicks = 0, answer = null;
+  const ctx = vm.createContext({ tauri: true, mac: false, L: en => en, Uint8Array, swEl: () => ({ click() { clicks++; } }), $: () => ({}), pfDraw() {},
+    say: (text, kind) => said.push([text, kind]), profileText: b => String.fromCharCode(...b), profileImport: text => { taken.push(text); return text === 'ok' ? { added: 1, same: 0, bad: [] } : null; },
+    invoke: async cmd => { assert.equal(cmd, 'open_profiles'); if (answer instanceof Error) throw answer.message; return answer; } });
+  vm.runInContext(section('const pfFile =', '// ---- Profiles from outside'), ctx);
+  const pick = async a => { answer = a; said.length = taken.length = clicks = 0; await ctx.pfPickFile(); };
+
+  await pick(['profiles.ini', [111, 107]]);
+  assert.deepEqual([taken, said, clicks], [['ok'], [['1 imported', 'ok']], 0]);
+  await pick(null);
+  assert.deepEqual([taken, said], [[], []], 'closed without a file');
+  await pick(['big.json', new Array(1_000_001).fill(32)]);
+  assert.deepEqual([taken, said], [[], [['No profiles in big.json', 'bad']]], 'too big to be one');
+  await pick(new Error('Access is denied'));
+  assert.deepEqual(said, [['Could not open the file: Access is denied', 'bad']]);
+  ctx.mac = true;
+  await pick(null);
+  assert.equal(clicks, 1, 'elsewhere the page has its own');
+}
+
+checkTray().then(checkPicker).then(() => console.log('Profiles: export, import, Simple IP Config, name clashes, bad files and encodings, and picks from the tray and shortcuts passed'))
   .catch(e => { console.error(e); process.exitCode = 1; });
