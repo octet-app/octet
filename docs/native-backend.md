@@ -17,7 +17,12 @@ Checked live on the Npcap loopback adapter (2026-11-10), each step in both store
 
 ## To check by hand: back to DHCP with the cable out
 
-Not checked yet; it needs a real Ethernet adapter and a network with DHCP. Simple IP Config fails here ([its issue 60](https://github.com/KurtisLiggett/Simple-IP-Config/issues/60)): it reports that Windows, given a static address while the cable is out, sets `DisableDhcpOnConnect` on the interface and then ignores the switch back to DHCP. Microsoft documents no such value, so treat the name as a lead, not a fact. Octet takes another way when the cable is out (`set_address` in [win.rs](../crates/octet/src/win.rs), WMI code 84), and does not touch that value.
+Given a fixed address while the cable is out, Windows saves it but keeps `EnableDHCP` at 1 and sets `DisableDhcpOnConnect` to 1: DHCP goes off once the cable is in. Seen here on Windows 11 with a USB Ethernet adapter (2026-12-30), and by others ([NetSwitch issue 7](https://github.com/AlexeyDesyatnik/NetSwitch/issues/7), [netsh static address mysteries](https://chentiangemalc.wordpress.com/2011/03/14/netsh-static-ipv4-address-mysteries/)). Microsoft documents no such value. Octet uses it in two places:
+
+- **Reading** (`on_dhcp` in [adapters.rs](../crates/octet/src/adapters.rs)): not connected, the value 1 and a saved address mean a fixed address. Read as DHCP, picking Automatic changed nothing and the address stayed.
+- **Back to DHCP** (`set_address` in [win.rs](../crates/octet/src/win.rs)): the value is removed. [Simple IP Config issue 60](https://github.com/KurtisLiggett/Simple-IP-Config/issues/60) reports that Windows otherwise ignores the switch.
+
+The way back is still to be confirmed on a real adapter and a network with DHCP:
 
 1. Use an adapter that is not your only way online. Note its settings.
 2. Pull the cable. In Octet set it to Manual, for example `192.168.77.10/24`, and Apply.
