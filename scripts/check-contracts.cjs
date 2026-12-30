@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const ui = read('ui/index.html');
-const rust = Object.fromEntries(['main', 'change', 'menubar', 'ics', 'mac'].map(f => [f, read(`crates/octet/src/${f}.rs`)]));
+const rust = Object.fromEntries(['main', 'change', 'menubar', 'tray', 'ics', 'mac'].map(f => [f, read(`crates/octet/src/${f}.rs`)]));
 const all = Object.values(rust).join('\n');
 const names = (text, re) => [...new Set([...text.matchAll(re)].map(m => m[1]))].sort();
 const has = (list, want, what) => { assert(want.length, `${what}: nothing found, the pattern is out of date`); for (const x of want) assert(list.includes(x), `${what}: ${x}`); };
@@ -43,6 +43,7 @@ const tray = ui.slice(ui.indexOf('listen("tray"'), ui.indexOf('$("s-upd-go").onc
 for (const id of ['settings', 'speed', 'update-download', 'update-restart', 'share-stopped']) {
   assert(rust.menubar.includes(`"${id}"`) && tray.includes(`a === "${id}"`), `tray action: ${id}`);
 }
+assert(rust.tray.includes('"profile"') && tray.includes('a?.profile'), 'tray action: profile');
 const menu = [...rust.menubar.matchAll(/^ {4}\("(\w+)", "([\d.]+)", "([\d.]+)"\)/gm)].map(m => m.slice(1).join());
 const page = [...ui.matchAll(/\{ name: "(\w+)", logo: "\w+", ips: \["([\d.]+)", "([\d.]+)"\]/g)].map(m => m.slice(1).join());
 assert(menu.length && menu.join('|') === page.join('|'), `DNS presets differ: ${menu.join('|')} / ${page.join('|')}`);

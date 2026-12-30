@@ -79,4 +79,61 @@ const cfg = { ipAuto: false, address: '10.0.0.5', subnet: '255.255.255.0', gatew
   assert.equal(p.text([0xFF, 0xFE, 0x0A, 0x0E]), '\u0E0A');
   assert.equal(p.text([0x5B, 0xE9, 0x5D]), '[é]');
 }
-console.log('Profiles: export, import, Simple IP Config, name clashes, bad files and encodings passed');
+// A profile picked in the tray: the page applies it, and the window comes up only to ask or to say what failed.
+async function checkTray() {
+  const lan = { id: 'lan', name: 'Ethernet', desc: '', state: 'down', cfg: { ipAuto: true, dnsAuto: true } };
+  const wifi = { id: 'wifi', name: 'Wi-Fi', desc: '', state: 'up', cfg: { ...cfg } };
+  const off = { id: 'off', name: 'Ethernet 2', desc: '', state: 'disabled', cfg: { ipAuto: true, dnsAuto: true } };
+  const vm2 = { id: 'v', name: 'vEthernet', desc: 'Hyper-V', state: 'up', cfg: { ipAuto: true, dnsAuto: true } };
+  const sent = [], said = [], calls = [];
+  let edits = [], wrong = [], saved = [{ name: 'Office', cfg }];
+  const ctx = vm.createContext({
+    adapters: [wifi, lan, off, vm2], sel: 0, busyNow: false, hidden: new Set(), tauri: true, mac: false, page: 'scan', L: en => en, cfgOf: a => a.cfg,
+    profiles: () => saved, pfMatch: c => c.address === cfg.address ? 'Office' : '', changed: () => edits, problems: () => wrong,
+    select: async i => { ctx.sel = i; }, pfPick: p => { edits = same(p.cfg, ctx.adapters[ctx.sel].cfg) ? [] : ['address']; },
+    $: () => ({ onclick: () => { sent.push(ctx.adapters[ctx.sel].id); edits = []; } }), say: (text, kind) => said.push([text, kind]),
+    invoke: async (cmd, args) => { calls.push(cmd); ctx.told = args; }, document: { querySelector: () => null }, showPage: p => { ctx.page = p; },
+    settingsOpen: () => false, speedOpen: () => false,
+  });
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  vm.runInContext(line('let unseen =') + section('function kind(a)', '\n}\n') + '\n}\n' + section('// ---- Profiles from outside', '// ---- end of profiles from outside'), ctx);
+  const pick = async (id, name) => { sent.length = said.length = calls.length = 0; await ctx.pfApply(id, name); return calls.includes('show_window'); };
+
+  ctx.trayTell();
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.told)), { profiles: ['Office'], adapters: [{ id: 'wifi', name: 'Wi-Fi', now: 'Office' }, { id: 'lan', name: 'Ethernet', now: '' }] },
+    'only cards that can take one, each with what it has now');
+  calls.length = 0; ctx.trayTell();
+  assert.equal(calls.length, 0, 'the same menu is not built twice');
+
+  assert.equal(await pick('lan', 'Office'), false, 'no window for a plain change');
+  assert.deepEqual(sent, ['lan']);
+  assert.equal(ctx.page, 'ip');
+  assert.equal(vm.runInContext('unseen', ctx), true, 'a question or a failure from here on brings the window up');
+  assert.equal(await pick('wifi', 'Office'), false);
+  assert.deepEqual(sent, [], 'already so: nothing to do');
+
+  const refused = async (id, name, why) => { assert.equal(await pick(id, name), true, why); assert.deepEqual(sent, [], why); };
+  await refused('gone', 'Office', 'an adapter that is not there');
+  await refused('off', 'Office', 'a disabled adapter');
+  await refused('lan', 'Deleted', 'a profile that is not there');
+  edits = ['dns1'];
+  await refused('lan', 'Office', 'edits not applied yet');
+  assert.deepEqual(edits, ['dns1'], 'and they stay');
+  edits = []; wrong = [['address']];
+  await refused('lan', 'Office', 'values the form refuses');
+  wrong = []; edits = []; ctx.busyNow = true;
+  await refused('lan', 'Office', 'a change is running');
+  ctx.busyNow = false; ctx.document.querySelector = () => ({});
+  await refused('lan', 'Office', 'a question is up');
+
+  // The permission prompt declined: the picked values go, or the next pick would find them as unapplied edits.
+  Object.assign(ctx, { structuredClone, draft: { address: '1.2.3.4' }, renderForm() {} });
+  vm.runInContext(section('const cancelled =', '// A change that needs admin rights') + 'unseen = true; failed("Cancelled: no");', ctx);
+  assert.deepEqual(ctx.draft, ctx.adapters[ctx.sel].cfg);
+  ctx.draft = { address: '1.2.3.4' };
+  vm.runInContext('failed("Cancelled: no")', ctx);
+  assert.equal(ctx.draft.address, '1.2.3.4', 'typed in the window: kept');
+}
+
+checkTray().then(() => console.log('Profiles: export, import, Simple IP Config, name clashes, bad files and encodings, and picks from the tray passed'))
+  .catch(e => { console.error(e); process.exitCode = 1; });

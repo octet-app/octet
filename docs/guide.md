@@ -14,6 +14,8 @@ Get `Octet.exe` from [Releases](https://github.com/octet-app/octet/releases/late
   (Get-FileHash .\Octet.exe).Hash
   ```
 
+- **Tray:** right-click the icon, pick an adapter, then *Automatic (DHCP)* or one of your profiles. It goes on as with Apply: the same address check and permission prompt. The window opens only when there is something to ask or something went wrong.
+
 ## macOS
 
 Get `Octet.dmg` from the same release, open it and drag Octet onto Applications. It runs on Apple silicon and Intel, macOS 11 or later.
