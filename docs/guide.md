@@ -15,7 +15,7 @@ Get `Octet.exe` from [Releases](https://github.com/octet-app/octet/releases/late
   ```
 
 - **Tray:** right-click the icon, pick an adapter, then *Automatic (DHCP)* or one of your profiles. It goes on as with Apply: the same address check and permission prompt. The window opens only when there is something to ask or something went wrong.
-- **Start with Windows:** *Settings → At startup → Open in tray* opens Octet in the tray when you sign in. It is off until you turn it on. Started this way Octet has no admin rights, even with *Run as admin* on *Always*, so Windows asks when you change something instead of at every sign-in. Moved the file? Open Octet once and it starts from the new place.
+- **Start with Windows:** *Settings → At startup → Open in tray* opens Octet in the tray when you sign in. It is off until you turn it on. Started this way Octet has no admin rights, even with *Run as admin* on *When I open it*, so Windows asks when you change something instead of at every sign-in. Moved the file? Open Octet once and it starts from the new place.
 - **Desktop shortcut:** in the profile list, the screen icon on a row makes a shortcut to that profile on the adapter you are looking at. Opening it does the same as the tray. If Octet is already running as administrator, it only fills in the form and leaves *Apply* to you, because no permission prompt would come up.
 
 ## macOS
@@ -32,7 +32,7 @@ Get `Octet.dmg` from the same release, open it and drag Octet onto Applications.
 
 ## Administrator permission
 
-Octet opens without admin rights. It asks only when you Apply, enable / disable an adapter, or release / renew, and only that one change runs elevated (see [SECURITY.md](../SECURITY.md)): through UAC on Windows, your password on macOS. Changing things often on Windows? Set *Settings → Run as admin* to *Always* and it asks once at start.
+Octet opens without admin rights. It asks only when you Apply, enable / disable an adapter, or release / renew, and only that one change runs elevated (see [SECURITY.md](../SECURITY.md)): through UAC on Windows, your password on macOS. Changing things often on Windows? Set *Settings → Run as admin* to *When I open it* and it asks once, when you open Octet.
 
 ## Privacy
 
