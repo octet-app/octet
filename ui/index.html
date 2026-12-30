@@ -1406,6 +1406,12 @@ html.app, html.app body { overflow: hidden; }
                   <label class="choice" data-tip="UAC prompt for each change"><input type="radio" name="admin" value="ask" checked><span data-t="adminAsk">When needed</span></label>
                   <label class="choice" data-tip="One UAC prompt when Octet starts"><input type="radio" name="admin" value="always"><span data-t="adminAlways">Always</span></label>
                 </div>
+                <span class="lbl" data-t="logon" data-win>At startup</span>
+                <div class="seg opt" role="radiogroup" aria-label="Start with Windows" data-win style="--n: 2">
+                  <span class="thumb"></span>
+                  <label class="choice"><input type="radio" name="logon" value="0" checked><span data-t="off">Off</span></label>
+                  <label class="choice" id="logon-tray"><input type="radio" name="logon" value="1"><span data-t="logonTray">Open in tray</span></label>
+                </div>
                 <span class="lbl" data-t="hidden" id="s-hidden-lbl">Hidden</span>
                 <div class="stack" id="s-hidden"></div>
                 <span class="lbl" data-t="scanMem">Scan memory</span>
@@ -1654,7 +1660,7 @@ const T = {
     hide: "Hide from list", ncpa: mac ? "Network Settings" : "Network Connections",
     manual: "Manual", ip: "IP address", subnet: "Subnet mask", gateway: "Gateway", auto: "Automatic",
     dns1: "Preferred", dns2: "Alternate", register: "Register in DNS", revert: "Revert", apply: "Apply",
-    theme: "Theme", language: "Language", hidden: "Hidden", system: "System", light: "Light", dark: "Dark", admin: "Run as admin", adminAsk: "When needed", adminAlways: "Always",
+    theme: "Theme", language: "Language", hidden: "Hidden", system: "System", light: "Light", dark: "Dark", admin: "Run as admin", adminAsk: "When needed", adminAlways: "Always", logon: "At startup", logonTray: "Open in tray",
     general: "General", keys: "Shortcuts", about: "About", kApply: "Apply changes", kRefresh: mac ? "Read adapters again" : "Read adapters again (or Ctrl R)",
     kSide: "Expand or collapse the sidebar", kCopy: "Copy the whole configuration", kPaste: "Paste a whole configuration",
     kOctet: "Move between octets", kEsc: "Close a menu, a view or the sidebar", kSpeed: "Open or close the speed test", kPort: "Add a port (Ping)",
@@ -1671,7 +1677,7 @@ const T = {
     hide: "ซ่อน", ncpa: mac ? "Network Settings" : "Network Connections",
     manual: "กำหนดเอง", ip: "IP address", subnet: "Subnet mask", gateway: "Gateway", auto: "อัตโนมัติ",
     dns1: "DNS หลัก", dns2: "DNS สำรอง", register: "Register ใน DNS", revert: "ย้อนกลับ", apply: "บันทึก",
-    theme: "ธีม", language: "ภาษา", hidden: "ที่ซ่อนไว้", system: "ตามระบบ", light: "สว่าง", dark: "มืด", admin: "สิทธิ์ Admin", adminAsk: "ขอเมื่อต้องใช้", adminAlways: "ทุกครั้ง",
+    theme: "ธีม", language: "ภาษา", hidden: "ที่ซ่อนไว้", system: "ตามระบบ", light: "สว่าง", dark: "มืด", admin: "สิทธิ์ Admin", adminAsk: "ขอเมื่อต้องใช้", adminAlways: "ทุกครั้ง", logon: "ตอนเปิดเครื่อง", logonTray: "เปิดใน tray",
     general: "ทั่วไป", keys: "คีย์ลัด", about: "เกี่ยวกับ", kApply: "บันทึก", kRefresh: mac ? "รีเฟรชรายการ" : "รีเฟรชรายการ (หรือ Ctrl R)",
     kSide: "ย่อ/ขยายแถบซ้าย", kCopy: "คัดลอกค่าทั้งหมด", kPaste: "วางค่าทั้งหมด",
     kOctet: "ไปช่องถัดไป", kEsc: "ปิดเมนู หน้าที่เปิดอยู่ หรือแถบซ้าย", kSpeed: "เปิด/ปิด Speed Test", kPort: "ใส่พอร์ต (หน้า Ping)",
@@ -3436,6 +3442,17 @@ document.querySelectorAll("input[name=admin]").forEach(x => x.onchange = async (
     if (e) failed(e);
   }
 });
+// Start with Windows, in the tray: Windows keeps the choice (startup.rs), and Task Manager can change it too.
+const showLogon = on => { document.querySelector(`input[name=logon][value="${on ? 1 : 0}"]`).checked = true; segIndex("logon"); };
+if (!tauri) showLogon(pref("octet-logon") === "1");
+else if (!mac) invoke("starts_with_windows").then(showLogon).catch(() => {});
+document.querySelectorAll("input[name=logon]").forEach(x => x.onchange = async () => {
+  const on = x.value === "1";
+  segIndex("logon");
+  if (!tauri) { keep("octet-logon", x.value); return; }
+  try { await invoke("set_start_with_windows", { on }); }
+  catch (e) { showLogon(!on); failed(e); }
+});
 // Settings sections slide the tab thumb and bring the new pane in.
 document.querySelectorAll("input[name=stab]").forEach(x => x.onchange = () => {
   segIndex("stab");
@@ -3653,6 +3670,7 @@ for (const d of document.querySelectorAll("dialog")) {
 }
 function translate() {
   document.querySelectorAll("[data-t]").forEach(el => { const v = T[lang][el.dataset.t]; if (typeof v === "string") el.textContent = v; });
+  $("logon-tray").dataset.tip = L("Without admin rights, so Windows won't ask each time", "ไม่ใช้สิทธิ์ Admin จึงไม่ถามทุกครั้งที่เปิดเครื่อง");
   $("ip-auto").title = L("Get an IP from the DHCP server", "รับ IP จาก DHCP server");
   if (window.pagesReady) { measureFoot(); alignFoot(); }
 }
