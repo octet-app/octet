@@ -353,6 +353,28 @@ async fn save_profiles(app: tauri::AppHandle, text: String) -> Result<String, St
     blocking(move || save_new(&dir, "Octet-profiles", "json", &text).map(|p| p.display().to_string())).await
 }
 
+/// Asks for a profile file (Windows; elsewhere the page's own file window works). Returns its name and bytes, up to one
+/// past the page's limit of 1,000,000, or None when closed without one.
+#[tauri::command]
+async fn open_profiles(window: tauri::WebviewWindow) -> Result<Option<(String, Vec<u8>)>, String> {
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        blocking(move || {
+            let Some(path) = win::pick_file(owner, "Octet, Simple IP Config", "*.json;*.ini")? else { return Ok(None) };
+            let mut bytes = Vec::new();
+            std::fs::File::open(&path).and_then(|f| f.take(1_000_001).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+            Ok(Some((path.file_name().unwrap_or_default().to_string_lossy().into_owned(), bytes)))
+        }).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Ok(None)
+    }
+}
+
 /// Writes `text` to a file of its own in `dir`: "name.ext", or "name (2).ext" and so on when that is taken.
 fn save_new(dir: &std::path::Path, name: &str, ext: &str, text: &str) -> Result<std::path::PathBuf, String> {
     use std::io::Write;
@@ -570,7 +592,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            read_adapters, change, tray_update, tray_profiles, make_shortcut, launch_pick, show_window, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
+            read_adapters, change, tray_update, tray_profiles, make_shortcut, launch_pick, show_window, flush_dns, who_has, neighbours, share_state, mndp, switch_port, ping, tcping, open_device, scan_host, route_source, vpn_ranges, speed_test, speed_stop, hostname, vendor, computer_name, public_ip, open_ncpa, open_link, save_profiles, open_profiles, system_info, send_feedback, update_check, update_install, update_restart, ready, admin_state, set_always_admin, restart_as_admin
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Octet")

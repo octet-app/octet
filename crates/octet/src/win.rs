@@ -279,3 +279,27 @@ pub fn set_metric(index: u32, metric: Option<u32>) -> Result<()> {
     }
     Ok(())
 }
+
+/// Windows' own window to open a file, over window `owner`. None: closed without one. The page can't open it itself:
+/// WebView2 shows none in an elevated process.
+pub fn pick_file(owner: isize, kind: &str, pattern: &str) -> Result<Option<std::path::PathBuf>> {
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    let (kind, pattern) = (HSTRING::from(kind), HSTRING::from(pattern));
+    // A thread of its own: the window needs an STA, and a pooled thread may be something else already.
+    std::thread::spawn(move || unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
+        let _com = Com(true);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: PCWSTR(pattern.as_ptr()) }])?;
+        d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)?;
+        match d.Show(Some(HWND(owner as _))) {
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+            r => r?,
+        }
+        let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = HSTRING::from_wide(name.as_wide()).to_os_string();
+        CoTaskMemFree(Some(name.0.cast()));
+        Ok(Some(path.into()))
+    }).join().map_err(|_| "The file window stopped".to_string())?.map_err(|e: windows::core::Error| e.to_string())
+}

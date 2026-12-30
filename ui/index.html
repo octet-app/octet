@@ -3089,19 +3089,28 @@ function pfMove() {
   };
   const out = b("ph-upload-simple", L("Export", "ส่งออก"), L("Save every profile to a file in Downloads", "บันทึกทุกโปรไฟล์เป็นไฟล์ใน Downloads"), pfExport);
   out.disabled = !profiles().length;
-  foot.append(b("ph-download-simple", L("Import…", "นำเข้า…"), L("From an Octet file, or Simple IP Config's profiles.ini", "จากไฟล์ของ Octet หรือ profiles.ini ของ Simple IP Config"), () => pfFile.click()), out);
+  foot.append(b("ph-download-simple", L("Import…", "นำเข้า…"), L("From an Octet file, or Simple IP Config's profiles.ini", "จากไฟล์ของ Octet หรือ profiles.ini ของ Simple IP Config"), pfPickFile), out);
   return foot;
 }
 const pfFile = Object.assign(swEl("input"), { type: "file", accept: ".json,.ini" });
 pfFile.onchange = async () => {
-  const f = pfFile.files[0]; pfFile.value = ""; if (!f) return;
-  const got = f.size > 1e6 ? null : await f.arrayBuffer().then(b => profileImport(profileText(new Uint8Array(b))), () => null);
-  if (!got) { say(L(`No profiles in ${f.name}`, `ไม่มีโปรไฟล์ใน ${f.name}`), "bad", "warning"); return; }
+  const f = pfFile.files[0]; pfFile.value = "";
+  if (f) pfTake(f.name, f.size > 1e6 ? null : new Uint8Array(await f.arrayBuffer().catch(() => new ArrayBuffer(0))));
+};
+// On Windows Rust asks for the file: WebView2 opens no file window while Octet runs as administrator.
+async function pfPickFile() {
+  if (!tauri || mac) return pfFile.click();
+  try { const got = await invoke("open_profiles"); if (got) pfTake(...got); }
+  catch (e) { say(L("Could not open the file: ", "เปิดไฟล์ไม่ได้: ") + e, "bad", "warning"); }
+}
+function pfTake(name, bytes) {
+  const got = !bytes || bytes.length > 1e6 ? null : profileImport(profileText(Uint8Array.from(bytes)));
+  if (!got) { say(L(`No profiles in ${name}`, `ไม่มีโปรไฟล์ใน ${name}`), "bad", "warning"); return; }
   pfDraw();
   say([L(`${got.added} imported`, `นำเข้า ${got.added}`), got.same && L(`${got.same} already here`, `มีอยู่แล้ว ${got.same}`), got.bad.length && L(`${got.bad.length} left out`, `ใช้ไม่ได้ ${got.bad.length}`)].filter(Boolean).join(" · "),
     got.bad.length ? "bad" : "ok", got.bad.length ? "warning" : "check");
   if (got.bad.length) $("status").title = L("Left out, the values are not valid: ", "ไม่ได้นำเข้าเพราะค่าไม่ถูกต้อง: ") + got.bad.join(", ");
-};
+}
 async function pfExport() {
   try {
     const path = await net("save_profiles", { text: profileFile() });
