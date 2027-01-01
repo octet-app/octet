@@ -1,6 +1,7 @@
 //! Updates for a portable exe: the whole new Octet.exe from the latest GitHub release, checked
 //! against our Ed25519 signature (made in CI) before it replaces this one. Nothing runs unsigned.
 //! On macOS the same, for the whole Octet.app (in the release's Octet.dmg).
+//! A copy installed with winget is the exception: winget replaces it, checked against winget's own list (winget.rs).
 
 use crate::net::https_get;
 
@@ -18,16 +19,48 @@ const ASSET: &str = "Octet.exe";
 
 /// "0.1.10" > "0.1.9": numbers, not text.
 fn newer(theirs: &str, ours: &str) -> bool {
-    let n = |v: &str| v.trim_start_matches('v').split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
-    n(theirs) > n(ours)
+    numbers(theirs) > numbers(ours)
 }
 
-/// The latest release when it is newer than this one: its version, and the first few points of its notes.
+pub fn numbers(version: &str) -> Vec<u32> {
+    version.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
+}
+
+/// Named as releases are: digits and dots only.
+pub fn is_version(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// The file this copy runs from. Started as `octet` from a terminal, current_exe is winget's link to it.
+pub fn exe() -> Result<std::path::PathBuf, String> {
+    #[cfg(windows)]
+    if let Some(exe) = crate::winget::exe() {
+        return Ok(exe.into());
+    }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+/// The release this copy can move to, when it is newer than this one: its version, the first few points of its notes,
+/// and whether winget is to install it.
 pub fn check() -> Result<Option<serde_json::Value>, String> {
-    let body = https_get("api.github.com", &format!("/repos/{REPO}/releases/latest")).ok_or("Could not reach GitHub")?;
+    #[cfg(windows)]
+    let winget = crate::winget::exe().is_some();
+    #[cfg(not(windows))]
+    let winget = false;
+    #[allow(unused_mut)]   // only Windows has winget
+    let mut release = "latest".to_string();
+    #[cfg(windows)]
+    if winget {
+        // What winget has, not what is out: until the two agree, an update would only fail.
+        match crate::winget::latest()? {
+            Some(v) if newer(&v, env!("CARGO_PKG_VERSION")) => release = format!("tags/v{v}"),
+            _ => return Ok(None),
+        }
+    }
+    let body = https_get("api.github.com", &format!("/repos/{REPO}/releases/{release}")).ok_or("Could not reach GitHub")?;
     let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
     let tag = v["tag_name"].as_str().ok_or("No release found")?;
-    Ok(newer(tag, env!("CARGO_PKG_VERSION")).then(|| serde_json::json!({ "version": tag.trim_start_matches('v'), "notes": notes(v["body"].as_str().unwrap_or("")) })))
+    Ok(newer(tag, env!("CARGO_PKG_VERSION")).then(|| serde_json::json!({ "version": tag.trim_start_matches('v'), "notes": notes(v["body"].as_str().unwrap_or("")), "winget": winget })))
 }
 
 /// Up to three bullet points from release notes (Markdown), as plain text.
@@ -49,13 +82,22 @@ fn message(version: &str, file: &[u8]) -> Vec<u8> {
     [b"octet-update\0", version.as_bytes(), b"\0", file].concat()
 }
 
-/// Downloads `version`, checks its signature, and puts it in this copy's place. The new one runs
-/// from the next start on.
+/// Downloads `version`, checks its signature, and puts it in this copy's place (or has winget do all that). The new
+/// one runs from the next start on.
 pub fn install(version: &str, progress: impl FnMut(f32)) -> Result<(), String> {
     // Only a newer release, named as releases are: an older one is signed too, and installing it on request
     // would bring its old bugs back; and nothing but digits and dots goes into the download's path.
-    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') || !newer(version, env!("CARGO_PKG_VERSION")) {
+    if !is_version(version) || !newer(version, env!("CARGO_PKG_VERSION")) {
         return Err("Not a newer version of Octet".into());
+    }
+    #[cfg(windows)]
+    if let Some(exe) = crate::winget::exe() {
+        // winget.exe is a file any program of yours can replace, so it is never handed Octet's admin rights. (winget
+        // itself refuses to run with them for an app installed for one user.)
+        if crate::net::elevated() {
+            return Err("winget won't run as admin".into());
+        }
+        return aside(exe, || crate::winget::upgrade(version, exe));
     }
     let path = format!("/{REPO}/releases/download/v{version}/{ASSET}");
     // Only the version-bound ".vsig", never the old ".sig" (the file alone, still published for
@@ -72,17 +114,35 @@ pub fn install(version: &str, progress: impl FnMut(f32)) -> Result<(), String> {
 /// The new exe takes this one's place; this one becomes Octet.exe.old, removed on the next start.
 #[cfg(not(target_os = "macos"))]
 fn place(exe: &[u8]) -> Result<(), String> {
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    swap(&std::env::current_exe().map_err(|e| e.to_string())?, exe)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn swap(me: &std::path::Path, exe: &[u8]) -> Result<(), String> {
     let (new, old) = (me.with_extension("exe.new"), me.with_extension("exe.old"));
     std::fs::write(&new, exe).map_err(|e| format!("Could not save the update: {e}"))?;
     let _ = std::fs::remove_file(&old);
     // Windows lets a running exe be renamed, not overwritten.
-    std::fs::rename(&me, &old).map_err(|e| format!("Could not replace Octet.exe: {e}"))?;
-    if let Err(e) = std::fs::rename(&new, &me) {
-        let _ = std::fs::rename(&old, &me);
+    std::fs::rename(me, &old).map_err(|e| format!("Could not replace Octet.exe: {e}"))?;
+    if let Err(e) = std::fs::rename(&new, me) {
+        let _ = std::fs::rename(&old, me);
         return Err(format!("Could not replace Octet.exe: {e}"));
     }
     Ok(())
+}
+
+/// Lets `replace` delete and replace `exe`, which Windows refuses while it runs: the running file becomes
+/// Octet.exe.old, and a copy of it takes its place, the same bytes, or winget would call it modified and stop.
+#[cfg(windows)]
+fn aside(exe: &std::path::Path, replace: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let copy = std::fs::read(exe).map_err(|e| format!("Could not read Octet.exe: {e}"))?;
+    swap(exe, &copy)?;
+    let done = replace();
+    // Failed: back as it was, so a second try finds the .old name free. Unless something new is there already.
+    if done.is_err() && std::fs::read(exe).map_or(true, |now| now == copy) {
+        let _ = std::fs::rename(exe.with_extension("exe.old"), exe);
+    }
+    done
 }
 
 /// The Octet.app this runs from (…/Octet.app/Contents/MacOS/octet); None when run some other way.
@@ -143,7 +203,7 @@ pub fn tidy() {
         let _ = std::fs::remove_dir_all(app.with_extension("app.new"));
     }
     #[cfg(not(target_os = "macos"))]
-    if let Ok(me) = std::env::current_exe() {
+    if let Ok(me) = exe() {
         let _ = std::fs::remove_file(me.with_extension("exe.old"));
         let _ = std::fs::remove_file(me.with_extension("exe.new"));
     }
@@ -168,6 +228,39 @@ mod tests {
         for v in ["0.1.0", env!("CARGO_PKG_VERSION"), "", "9.9.9/../../x", "1.0.0-rc"] {
             assert_eq!(install(v, |_| {}), Err("Not a newer version of Octet".into()), "{v:?}");
         }
+    }
+
+    /// A running exe in winget's hands: it deletes the file, then puts the new one there.
+    #[test]
+    #[cfg(windows)]
+    fn a_running_exe_steps_aside_for_winget() {
+        use std::fs;
+        struct Running(std::path::PathBuf, std::process::Child);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let _ = self.1.kill();
+                let _ = self.1.wait();
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("octet-aside-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (exe, old) = (dir.join("Octet.exe"), dir.join("Octet.exe.old"));
+        fs::copy(std::path::Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\ping.exe"), &exe).unwrap();
+        let bytes = fs::read(&exe).unwrap();
+        let child = std::process::Command::new(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut running = Running(dir, child);
+        assert!(fs::remove_file(&exe).is_err(), "Windows keeps a running exe");
+
+        // It fails before it touches anything, then after deleting the file: both leave Octet as it was.
+        assert_eq!(aside(&exe, || { assert_eq!(fs::read(&exe).unwrap(), bytes, "the bytes winget knows"); Err("no".into()) }), Err("no".into()));
+        assert!(fs::read(&exe).unwrap() == bytes && !old.exists());
+        assert_eq!(aside(&exe, || { fs::remove_file(&exe).unwrap(); Err("no".into()) }), Err("no".into()));
+        assert!(fs::read(&exe).unwrap() == bytes && !old.exists());
+
+        assert_eq!(aside(&exe, || { fs::remove_file(&exe).unwrap(); fs::write(&exe, "new").map_err(|e| e.to_string()) }), Ok(()));
+        assert!(fs::read(&exe).unwrap() == b"new" && old.exists());
+        assert!(running.1.try_wait().unwrap().is_none(), "still running all along");
     }
 
     /// Copies the app out of a built disk image: `crates/octet/macos/bundle.sh --native`, then

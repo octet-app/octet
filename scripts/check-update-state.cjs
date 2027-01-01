@@ -52,9 +52,25 @@ async function main() {
   assert.equal(upd.s, 'failed');
   assert.equal(upd.p, 0);
 
+  // Installed with winget: the same steps, and a failure still knows it, for the "by hand" line under the row.
+  const wingetCheck = button.onclick();
+  request('update_check').resolve({ version: '1.2.3', notes: [], winget: true });
+  await wingetCheck;
+  assert.equal(upd.winget, true);
+  const wingetInstall = button.onclick();
+  const install = request('update_install');
+  assert.equal(install.args.version, '1.2.3', 'the same command: Rust knows who installs');
+  await button.onclick();
+  assert.equal(calls.length, 0, 'winget already at work');
+  install.reject('winget failed (0x8A150011)');
+  await wingetInstall;
+  assert.equal(upd.s, 'failed');
+  assert.equal(upd.winget, true);
+
   const recheck = button.onclick();
-  request('update_check').resolve({ version: '1.2.3', notes: ['release note'] });
+  request('update_check').resolve({ version: '1.2.3', notes: ['release note'], winget: false });
   await recheck;
+  assert.equal(upd.winget, false);
   tray('update-download');
   request('update_install').resolve();
   await new Promise(resolve => setImmediate(resolve));
@@ -79,18 +95,21 @@ async function main() {
   assert.equal(calls.length, 0);
   assert(phases.includes('restart-failed'));
 
-  const demo = { s: 'idle', p: 0 }, demoButton = {};
-  vm.runInNewContext(ui.slice(from, to), {
-    tauri: null, upd: demo, updShow() {}, keep() {},
-    $: () => demoButton, setTimeout: work => work(),
-  });
-  await demoButton.onclick();
-  assert.equal(demo.s, 'new');
-  await demoButton.onclick();
-  assert.equal(demo.s, 'ready');
-  await demoButton.onclick();
-  assert.equal(demo.s, 'idle');
-  console.log('Update state: retries, progress, stale tray actions, duplicate restart guard and demo passed');
+  for (const winget of [0, 4000]) {
+    const demo = { s: 'idle', p: 0 }, demoButton = {};
+    vm.runInNewContext(ui.slice(from, to), {
+      tauri: null, upd: demo, demo: { winget }, updShow() {}, keep() {},
+      $: () => demoButton, setTimeout: work => work(),
+    });
+    await demoButton.onclick();
+    assert.equal(demo.s, 'new');
+    assert.equal(demo.winget, !!winget);
+    await demoButton.onclick();
+    assert.equal(demo.s, 'ready');
+    await demoButton.onclick();
+    assert.equal(demo.s, 'idle');
+  }
+  console.log('Update state: retries, winget, progress, stale tray actions, duplicate restart guard and demo passed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

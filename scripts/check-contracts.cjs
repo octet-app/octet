@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const ui = read('ui/index.html');
-const rust = Object.fromEntries(['main', 'change', 'menubar', 'tray', 'ics', 'mac'].map(f => [f, read(`crates/octet/src/${f}.rs`)]));
+const rust = Object.fromEntries(['main', 'change', 'menubar', 'tray', 'ics', 'mac', 'winget'].map(f => [f, read(`crates/octet/src/${f}.rs`)]));
 const all = Object.values(rust).join('\n');
 const names = (text, re) => [...new Set([...text.matchAll(re)].map(m => m[1]))].sort();
 const has = (list, want, what) => { assert(want.length, `${what}: nothing found, the pattern is out of date`); for (const x of want) assert(list.includes(x), `${what}: ${x}`); };
@@ -48,4 +48,10 @@ const menu = [...rust.menubar.matchAll(/^ {4}\("(\w+)", "([\d.]+)", "([\d.]+)"\)
 const page = [...ui.matchAll(/\{ name: "(\w+)", logo: "\w+", ips: \["([\d.]+)", "([\d.]+)"\]/g)].map(m => m.slice(1).join());
 assert(menu.length && menu.join('|') === page.join('|'), `DNS presets differ: ${menu.join('|')} / ${page.join('|')}`);
 
-console.log('Contracts: commands, changes, declined prompt, Share errors, menu bar and DNS presets passed');
+// winget: the command the page gives when winget fails names the package Rust updates, where winget files it.
+const id = rust.winget.match(/const ID: &str = "([^"]+)"/)[1];
+assert.deepEqual(names(ui, /winget upgrade ([\w.-]+)/g), [id], 'the page names another winget package');
+assert(rust.winget.includes(`\\Uninstall\\${id}_Microsoft.Winget.Source_`), 'the registry line is another package');
+assert(rust.winget.includes(`/manifests/${id[0]}/${id.replace('.', '/')}"`), 'the list on GitHub is another package');
+
+console.log('Contracts: commands, changes, declined prompt, Share errors, menu bar, DNS presets and winget passed');

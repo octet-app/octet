@@ -21,6 +21,8 @@ mod menubar;
 mod net;
 mod speed;
 mod update;
+#[cfg(windows)]
+mod winget;
 
 use change::Request;
 use std::net::Ipv4Addr;
@@ -274,13 +276,14 @@ fn speed_stop() {
     speed::stop();
 }
 
-/// Settings, Updates: the newer version on GitHub, or None.
+/// Settings, Updates: the newer version on GitHub (or that winget has, when winget installed this copy), or None.
 #[tauri::command]
 async fn update_check() -> Result<Option<serde_json::Value>, String> {
     blocking(update::check).await
 }
 
-/// Downloads and installs `version` (signature checked), sending "update-progress" (0 to 1) as it comes.
+/// Downloads and installs `version` (signature checked), sending "update-progress" (0 to 1) as it comes. When winget
+/// does it, nothing is sent.
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle, version: String) -> Result<(), String> {
     blocking(move || update::install(&version, |p| { let _ = app.emit("update-progress", p); })).await
@@ -289,7 +292,7 @@ async fn update_install(app: tauri::AppHandle, version: String) -> Result<(), St
 /// Starts the new exe and closes this one.
 #[tauri::command]
 fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = update::exe()?;
     std::process::Command::new(exe).args(["--updated", &format!("--after={}", std::process::id())]).spawn().map_err(|e| e.to_string())?;
     app.exit(0);
     Ok(())
