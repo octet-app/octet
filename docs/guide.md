@@ -101,7 +101,7 @@ On your network it sends only what you'd expect:
 
 Device makers come from the IEEE list built into the app; MAC addresses are never looked up online.
 
-The internet is reached only when you ask: your public IP (Info) and the speed test, both through Cloudflare ([speed.cloudflare.com](https://speed.cloudflare.com)), out through the adapter on screen. Updates are looked for on GitHub only when you press the button in Settings, or when Octet starts if you turn on *Auto-check* (off unless you do). A download is installed only if its signature checks out and it is newer than the copy you run.
+The internet is reached only when you ask: your public IP (Info) and the speed test, both through Cloudflare ([speed.cloudflare.com](https://speed.cloudflare.com)), out through the adapter on screen. Updates are looked for on GitHub only when you press the button in Settings, or when Octet starts if you turn on *Auto-check* (off unless you do). A download is installed only if its signature checks out and it is newer than the copy you run. A copy installed with winget looks in winget's list on GitHub instead, and winget, not Octet, downloads and checks the update.
 
 ## How it works
 

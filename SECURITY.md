@@ -18,6 +18,7 @@ https://github.com/octet-app/octet. Please don't open a public issue for it.
   is never picked up, elevated or not.
 - Updates come from this repository's releases, only when you ask. Octet installs one only if
   its Ed25519 signature checks out against the key built into the app, and only if it is newer
-  than the copy running.
+  than the copy running. A copy installed with winget is updated by winget, which checks the file
+  against the SHA-256 in its own list; Octet never starts winget with administrator rights.
 - No server of its own, no telemetry. What reaches your network and the internet is listed under
   *Privacy* in [docs/guide.md](docs/guide.md#privacy).

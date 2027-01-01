@@ -853,7 +853,7 @@ dialog::backdrop { background: oklch(0.2 0.02 250 / 0.35); }
 .upd[data-s=new] .upd-say, .upd[data-s=ready] .upd-say { color: var(--ink); }
 .upd[data-s=new] .upd-say i, .upd[data-s=ready] .upd-say i, .upd[data-s=latest] .upd-say i { color: var(--accent); }
 .upd[data-s=failed] .upd-say i, .upd[data-s=restart-failed] .upd-say i { color: var(--bad, #e5484d); }
-.upd[data-s=checking] .upd-say i, .upd[data-s=restarting] .upd-say i { animation: spin 0.9s linear infinite; }
+.upd-say .ph-circle-notch { animation: spin 0.9s linear infinite; }
 .upd button { height: 100%; padding: 0 12px; border: 0; border-radius: var(--r-input); background: transparent; color: var(--ink); font: inherit; cursor: pointer;
   overflow: hidden; white-space: nowrap; transition: background 250ms, opacity 200ms, transform 250ms var(--ease-back); }
 .upd button span { display: inline-block; }
@@ -3464,7 +3464,8 @@ document.querySelectorAll("input[name=stab]").forEach(x => x.onchange = () => {
   }
 });
 tauri?.app.getVersion().then(v => { $("s-version").textContent = v; updShow(); }).catch(() => {});
-// Updates: Check, then Update (the whole exe, signature and version checked in update.rs), then Restart.
+// Updates: Check, then Update (the whole exe, signature and version checked in update.rs), then Restart. A copy winget
+// installed (upd.winget) goes the same way, but winget does the Update and doesn't say how far it is.
 const upd = { s: "idle", p: 0 };
 function updShow() {
   // The menu bar (macOS) shows "Restart to update" and the like: it hears of each new state, not every progress tick.
@@ -3475,7 +3476,7 @@ function updShow() {
     checking: ["ph-circle-notch", L("Checking…", "กำลังตรวจ…"), ""],
     latest: ["ph-check-circle", L(`${v} is the latest`, `${v} ล่าสุดแล้ว`), L("Check", "ตรวจ")],
     new: ["ph-arrow-circle-up", L(`${upd.v} is out`, `มี ${upd.v} แล้ว`), L("Update", "อัปเดต")],
-    getting: ["ph-download-simple", L(`Downloading ${upd.v}`, `กำลังโหลด ${upd.v}`), ""],
+    getting: upd.winget ? ["ph-circle-notch", L(`winget is installing ${upd.v}`, `winget กำลังติดตั้ง ${upd.v}`), ""] : ["ph-download-simple", L(`Downloading ${upd.v}`, `กำลังโหลด ${upd.v}`), ""],
     ready: ["ph-sparkle", L(`${upd.v} is ready`, `${upd.v} พร้อมแล้ว`), L("Restart", "รีสตาร์ท")],
     restarting: ["ph-circle-notch", L("Restarting…", "กำลังรีสตาร์ท…"), ""],
     "restart-failed": ["ph-warning-circle", L("Could not restart Octet", "รีสตาร์ท Octet ไม่สำเร็จ"), L("Retry restart", "ลองรีสตาร์ทอีกครั้ง")],
@@ -3484,7 +3485,7 @@ function updShow() {
   el.dataset.tip = ["failed", "restart-failed"].includes(upd.s) ? upd.err : "";
   el.dataset.s = upd.s; el.style.setProperty("--p", upd.p);
   const when = ["idle", "latest"].includes(upd.s) && updWhen();
-  el.querySelector(".pct").textContent = upd.s === "getting" ? `${Math.round(upd.p * 100)}%` : when ? L(`· checked ${when}`, `· ตรวจ ${when}`) : "";
+  el.querySelector(".pct").textContent = upd.s === "getting" ? (upd.winget ? "" : `${Math.round(upd.p * 100)}%`) : when ? L(`· checked ${when}`, `· ตรวจ ${when}`) : "";
   // The same state can still have new words: the version arrives after the first paint.
   // The button's word counts too: "Octet 0.2.1" reads the same in both languages, "Check" doesn't.
   const same = was === upd.s && el.dataset.say === say + go;
@@ -3494,7 +3495,7 @@ function updShow() {
   // The icon pops in, turned a little, as the words roll over.
   const i = el.querySelector(".upd-say i");
   i.className = `ph ${icon}`;
-  if (was && !calm.matches && !["checking", "restarting"].includes(upd.s)) i.animate([{ transform: "scale(0.3) rotate(-90deg)", opacity: 0 }, { transform: "none", opacity: 1 }],
+  if (was && !calm.matches && icon !== "ph-circle-notch") i.animate([{ transform: "scale(0.3) rotate(-90deg)", opacity: 0 }, { transform: "none", opacity: 1 }],
     { duration: 380, easing: "cubic-bezier(0.34, 1.56, 0.64, 1)" });
   roll(el.querySelector(".t"), say);
   // The button slides to the width of its new word, or folds away.
@@ -3517,8 +3518,8 @@ const updApi = tauri ? {
   install: v => invoke("update_install", { version: v }),
   restart: () => invoke("update_restart"),
 } : {
-  check: async () => { await updWait(900); return upd.seen ? null : (upd.seen = true, { version: "0.2.2", notes: ["Ping keeps its graph when you switch pages", "Scan names more devices"] }); },
-  install: async () => { for (let p = 0; p < 1; p = Math.min(1, p + 0.07)) { await updWait(120); upd.p = p; updShow(); } },
+  check: async () => { await updWait(900); return upd.seen ? null : (upd.seen = true, { version: "0.2.2", notes: ["Ping keeps its graph when you switch pages", "Scan names more devices"], winget: !!demo.winget }); },
+  install: async () => { if (demo.winget) return updWait(demo.winget); for (let p = 0; p < 1; p = Math.min(1, p + 0.07)) { await updWait(120); upd.p = p; updShow(); } },
   restart: async () => { upd.seen = false; },
 };
 tauri?.event.listen("update-progress", e => { if (upd.s === "getting") { upd.p = e.payload; updShow(); } });
@@ -3542,7 +3543,7 @@ async function advanceUpdate() {
     if (["idle", "latest", "failed"].includes(upd.s)) {
       upd.s = "checking"; updShow();
       const r = await updApi.check();
-      upd.v = r?.version; upd.notes = r?.notes || []; upd.s = r ? "new" : "latest";
+      upd.v = r?.version; upd.notes = r?.notes || []; upd.winget = !!r?.winget; upd.s = r ? "new" : "latest";
       keep("octet-upd-at", Date.now()); updShow();
     } else if (upd.s === "new") {
       upd.s = "getting"; upd.p = 0; updShow();
@@ -3560,9 +3561,9 @@ async function advanceUpdate() {
     upd.err = String(e); updShow();
   }
 }
-// Under the row, once a newer version is found: the first points of its release notes.
+// Under the row, once a newer version is found: the first points of its release notes. When winget couldn't: how to do it by hand.
 function updMore() {
-  const notes = ["new", "getting", "ready", "restarting", "restart-failed"].includes(upd.s) ? upd.notes || [] : [];
+  const notes = upd.s === "failed" && upd.winget ? [L("Or quit Octet from the tray, then run: winget upgrade octet-app.Octet", "หรือปิด Octet จาก tray แล้วรัน: winget upgrade octet-app.Octet")] : ["new", "getting", "ready", "restarting", "restart-failed"].includes(upd.s) ? upd.notes || [] : [];
   $("s-upd-notes").replaceChildren(...notes.map(t => Object.assign(document.createElement("li"), { textContent: t })));
   $("s-upd-notes").hidden = $("s-upd-notes-gap").hidden = !notes.length;
 }
@@ -5468,6 +5469,8 @@ const scenarios = {
     general: ["General", () => openSettings()],
     keys: ["Shortcuts", () => { openSettings(); pick("stab", "keys"); }],
     about: ["About", () => { openSettings(); pick("stab", "about"); }],
+    updwinget: ["Update, installed with winget", async () => { demo.winget = 4000; openSettings(); $("s-upd").scrollIntoView(); await advanceUpdate(); await updWait(1200); advanceUpdate(); }],
+    updwingetfail: ["Update, winget could not", async () => { demo.winget = 1500; updApi.install = () => updWait(demo.winget).then(() => { throw "winget failed (0x8A150011)"; }); openSettings(); $("s-upd").scrollIntoView(); await advanceUpdate(); await advanceUpdate(); $("s-upd-notes").scrollIntoView({ block: "nearest" }); }],
     admin: ["Restart as administrator?", () => ask(L("Restart as administrator?", "เปิดใหม่ด้วยสิทธิ์ Admin?"), L("Restart", "เปิดใหม่"), "", L("Changes you haven't applied will be lost.", "ค่าที่แก้ไว้แต่ยังไม่ได้บันทึกจะหายไป"))],
   },
 };
