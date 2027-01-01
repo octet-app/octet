@@ -66,6 +66,7 @@ A fast, modern take on [Simple IP Config](https://github.com/KurtisLiggett/Simpl
 - Release and renew, flush DNS, enable / disable adapters, DNS presets, and a speed test.
 - Save a setup as a profile for any adapter, and take your profiles to another PC as a file. A `profiles.ini` from Simple IP Config goes in too.
 - Copy or paste a whole setup as one line: `192.168.1.50/24 gw 192.168.1.1 dns 1.1.1.1, 8.8.8.8`
+- Ask an AI about your network: Claude and other MCP assistants can list adapters, ping and scan through Octet, and change nothing. [Connect one](docs/guide.md#ai-assistants-mcp)
 - Ctrl+1 to Ctrl+6 switch tabs (⌘1 to ⌘6 on a Mac). English and ไทย.
 
 ## Good to know
