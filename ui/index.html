@@ -3591,9 +3591,9 @@ const links = {
   issue: "https://github.com/octet-app/octet/issues/new",   // the app adds the version and system (Rust, main.rs)
 };
 // About: what this version brought, and the system in one line for a ticket or an issue.
-const NEWS = { v: "0.5.0",
-  en: ["Move profiles between PCs, or bring them from Simple IP Config", ...(mac ? [] : ["Pick a profile from the tray or a desktop shortcut", "Start with Windows, in the tray"]), "A warning when another adapter of this PC has the address"],
-  th: ["ย้ายโปรไฟล์ข้ามเครื่อง หรือนำเข้าจาก Simple IP Config", ...(mac ? [] : ["เลือกโปรไฟล์จาก tray หรือ Shortcut บนเดสก์ท็อป", "เปิดพร้อม Windows ใน tray"]), "เตือนเมื่ออะแดปเตอร์อื่นในเครื่องนี้ใช้ IP นั้นอยู่แล้ว"] }
+const NEWS = { v: "0.5.1",
+  en: [...(mac ? [] : ["A copy installed with winget now updates through winget"]), "Newer versions of the libraries Octet is built on"],
+  th: [...(mac ? [] : ["Octet ที่ติดตั้งผ่าน winget อัปเดตผ่าน winget ได้แล้ว"]), "ใช้ไลบรารีเวอร์ชันใหม่ขึ้น"] }
 // The app asks Tauri for its version (above); the demo, here and on the website, shows the version these notes are for.
 if (!tauri) { $("s-version").textContent = NEWS.v; updShow(); }
 function renderAbout() {
