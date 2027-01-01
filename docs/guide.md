@@ -1,6 +1,6 @@
 # Octet in detail
 
-What the [README](../README.md) leaves out: installing on each system, admin rights, what Octet sends over the network, and building it.
+What the [README](../README.md) leaves out: installing on each system, admin rights, connecting an AI assistant, what Octet sends over the network, and building it.
 
 ## Windows
 
@@ -34,6 +34,60 @@ Get `Octet.dmg` from the same release, open it and drag Octet onto Applications.
 
 Octet opens without admin rights. It asks only when you Apply, enable / disable an adapter, or release / renew, and only that one change runs elevated (see [SECURITY.md](../SECURITY.md)): through UAC on Windows, your password on macOS. Changing things often on Windows? Set *Settings → Run as admin* to *When I open it* and it asks once, when you open Octet.
 
+## AI assistants (MCP)
+
+Octet can let an AI assistant look at this computer's network: you ask in plain words, and it reads the answer from Octet. It works with any assistant that can start a local [MCP](https://modelcontextprotocol.io) server, such as Claude Code or Claude Desktop.
+
+**It can only look.** There is no tool that changes a setting, no window opens, and it never asks for admin rights.
+
+Open Octet once the normal way first, to get the first-run warning out of the way, and keep it where it will stay: the assistant starts it from that path.
+
+**Claude Code**, on Windows (PowerShell; use your own path):
+
+```powershell
+claude mcp add --scope user octet -- "$HOME\Downloads\Octet.exe" --mcp
+```
+
+On a Mac:
+
+```bash
+claude mcp add --scope user octet -- /Applications/Octet.app/Contents/MacOS/octet --mcp
+```
+
+`--scope user` makes it available in every project. `claude mcp remove --scope user octet` takes it out again.
+
+**Claude Desktop:** *Settings → Developer → Edit Config* opens `claude_desktop_config.json`. Add Octet, then quit Claude completely and open it again. If the file already has `mcpServers`, add only the `octet` part inside it.
+
+```json
+{
+  "mcpServers": {
+    "octet": {
+      "command": "C:\\Users\\you\\Downloads\\Octet.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Windows paths need the double backslashes. On a Mac the command is `/Applications/Octet.app/Contents/MacOS/octet`.
+
+**Another assistant:** add a local (stdio) server with Octet as the command and `--mcp` as its only argument.
+
+Then ask, for example: *"Which adapter am I online with, and does its gateway answer?"* or *"Who is on 192.168.1.0/24?"*
+
+| Tool | What it reads |
+| --- | --- |
+| `adapters` | Every adapter: addresses, gateways, DNS, MAC, Wi-Fi name, link speed |
+| `ping` | One ping to an IPv4 address |
+| `scan` | Who answers on a private network, /24 or smaller, with maker and MAC |
+| `neighbours` | The IP and MAC pairs the system already knows on an adapter |
+| `mikrotik` | MikroTik devices that announce themselves |
+| `switch_port` | The switch and port the cable is in. Windows only, with [Npcap](https://npcap.com) installed; it can take a minute |
+
+What the tools read goes to the assistant, and so to the company that runs it: addresses, MACs, the Wi-Fi name and the devices found. On someone else's network, ask before you connect it.
+
+After Octet updates itself, restart the assistant so it starts the new version.
+
 ## Privacy
 
 No telemetry, no server of its own. What it shows comes from the system itself.
@@ -42,6 +96,7 @@ On your network it sends only what you'd expect:
 
 - an ARP check before Apply, and pings to the gateway and DNS after it;
 - pings and ARP while you Ping or Scan;
+- the same, and a call for MikroTik devices, when an [AI assistant](#ai-assistants-mcp) you connected uses those tools;
 - a reverse name lookup for the gateway.
 
 Device makers come from the IEEE list built into the app; MAC addresses are never looked up online.
